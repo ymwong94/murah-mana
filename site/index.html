@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Murah Mana</title>
+<meta name="claude:search" content="Malaysian supermarket grocery price comparison. Pick a state and district, search groceries in English or Malay, see which chain is cheapest, and build a basket to find the cheapest store for the whole shop. Styled like yellow shelf price tags. Also called a grocery price checker or PriceCatcher viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Compare grocery prices across Malaysian supermarkets and find the cheapest store.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <div class="top">
+      <h1>Murah Mana?</h1>
+      <nav aria-label="Main"><a href="#prices">Prices</a><a href="#basket">Basket <b id="count">0</b></a></nav>
+    </div>
+    <p id="lead">Find which supermarket sells it cheapest.</p>
+    <div class="controls">
+      <label for="state">State<select id="state"></select></label>
+      <label for="district">District<select id="district"></select></label>
+      <label for="q" class="grow only-prices">Search groceries<input id="q" type="search" placeholder="chicken, beras, susu 1kg" autocomplete="off"></label>
+      <label for="sort" class="only-prices">Sort by<select id="sort"><option value="chains">Most compared</option><option value="gap">Biggest saving</option><option value="name">Name</option></select></label>
+    </div>
+    <details id="chainbox"><summary id="chainsum">Supermarkets</summary><div id="chains"></div></details>
+  </div>
+</header>
+<main class="band">
+  <div class="wrap">
+    <section id="view-prices" aria-label="Prices">
+      <label for="category" class="cat">Category<select id="category"></select></label>
+      <p id="status" role="status">Loading prices…</p>
+      <div id="tags"></div>
+      <button id="more" class="plain" hidden>Show more</button>
+    </section>
+    <section id="view-basket" aria-label="Basket" hidden></section>
+  </div>
+</main>
+<footer class="band">
+  <div class="wrap">
+    <p id="source"></p>
+    <p>Prices are recorded in store by KPDN, Malaysia's trade ministry, for a set list of everyday goods. Each price shows the day it was seen. Shelf prices can change after that, and member or app-only prices may not be included. Prices very far from the national middle price are left out. Most are typing mistakes, but a very deep discount could be missed too.</p>
+    <p>Data: <a href="https://data.gov.my/data-catalogue/pricecatcher">PriceCatcher, data.gov.my</a>, under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. This site is not run by KPDN or by any supermarket.</p>
+  </div>
+</footer>
+<dialog id="detail" aria-labelledby="dname"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
