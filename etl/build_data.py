@@ -134,9 +134,11 @@ def build(source, out, today, days=14):
                                    for c in chains if c["id"] in chain_stores]})
 
     active = {r[0] for r in rows}
+    named = json.loads((ROOT / "site/names.json").read_text())
     return {"updated": str(latest), "items": len(used), "stores": sum(chain_stores.values()),
             "chains": chain_stores, "absent": [c["name"] for c in chains if c["id"] not in chain_stores],
             "slips_dropped": dropped,
+            "untranslated": [(r[0], clean(r[1])) for r in items if r[0] in used and str(r[0]) not in named],
             "unmatched": sorted((n, k) for c, n, _, k, _, _ in premises if c in active and c not in stores
                                 and re.search(r"HYPER|SUPERMARKET|PASAR ?RAYA|MINI", k or "", re.I))}
 
@@ -155,6 +157,8 @@ def main():
     for cid, n in sorted(r["chains"].items(), key=lambda x: -x[1]):
         print(f"  {cid:16} {n} stores")
     print("Not in the data:", ", ".join(r["absent"]) or "none")
+    for code, name in r["untranslated"]:
+        print(f"::warning::No English or Chinese name for {code} {name}. Add it to site/names.json")
     print(f"{len(r['unmatched'])} other shops belong to no listed chain")
     if o.show_unmatched:
         for name, kind in r["unmatched"]:

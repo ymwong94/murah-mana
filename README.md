@@ -1,7 +1,7 @@
 # Murah Mana
 
-Compare grocery prices across Malaysian supermarkets. Pick a state and district, search in English or
-Malay, see the cheapest chain for each item, and build a basket to find the cheapest store for all of it.
+Compare grocery prices across Malaysian supermarkets. Pick a state and district, search in English,
+Chinese or Malay, see the cheapest chain for each item, and build a basket to find the cheapest store for all of it.
 
 Prices come from [PriceCatcher](https://data.gov.my/data-catalogue/pricecatcher), recorded in store by KPDN
 and published as open data (CC BY 4.0). Only shops and products KPDN checks can appear.
@@ -36,5 +36,8 @@ fetches new prices every morning and publishes the site.
 ## Change it
 
 - Add a supermarket: `etl/chains.json`. `--show-unmatched` lists shops that belong to no chain yet.
-- Add an English search word: `ENGLISH` in `site/logic.js`.
+- Product names in English and Chinese: `site/names.json`, by KPDN item code. A product with no entry shows
+  in Malay, and the daily job prints a warning that names it.
+- Page text, categories and states in each language: `site/text.js`.
+- Extra search words: `ENGLISH` and `CHINESE` in `site/logic.js`.
 - Tests: `python -m pytest` and `npm test`. They use made-up prices from `tests/fixture.py`.

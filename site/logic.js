@@ -22,28 +22,42 @@ export const ENGLISH = {
   spices: ['rempah'], curry: ['kari']
 };
 
-export const CATEGORY = {
-  'MINYAK DAN LEMAK': 'Oils and fats', 'SAYUR-SAYURAN': 'Vegetables', 'BAHAN LAUT': 'Seafood', 'DAGING': 'Meat', 'TERSEDIA MINUM': 'Soft drinks and ready to drink',
-  'BERAS': 'Rice', 'PENJAGAAN DIRI': 'Personal care', 'BUAH-BUAHAN': 'Fruit', 'SUSU BAYI': 'Baby milk', 'REMPAH RATUS (BERBUNGKUS)': 'Spices, packed',
-  'REMPAH RATUS (TIDAK BERBUNGKUS)': 'Spices, loose', 'PENJAGAAN RUMAH': 'Household cleaning', 'BAHAN-BAHAN MINUMAN': 'Coffee, tea and drink mixes',
-  'BAWANG': 'Onions and garlic', 'SAPUAN (SPREADS)': 'Spreads', 'AYAM': 'Chicken', 'LAMPIN PAKAI BUANG': 'Nappies', 'KICAP DAN SOS': 'Sauces',
-  'TELUR': 'Eggs', 'MAKANAN BAYI': 'Baby food', 'KRIMER DAN SUSU TEPUNG': 'Creamer and milk powder', 'TEPUNG': 'Flour', 'KELAPA': 'Coconut',
-  'SANTAN (KOTAK)': 'Coconut milk', 'BIHUN': 'Rice vermicelli', 'GULA': 'Sugar', 'KACANG': 'Beans and nuts', 'IKAN DALAM TIN': 'Canned fish',
-  'UBI KENTANG': 'Potatoes', 'CILI KERING': 'Dried chilli', 'ESEN DAN RAGI': 'Essence and yeast', 'IKAN DARAT': 'Freshwater fish',
-  'HASIL LAUT KERING': 'Dried seafood', 'MI SEGERA': 'Instant noodles', 'MEE/KUETIAU': 'Fresh noodles', 'MENTEGA': 'Butter'
+// Other Chinese words people type -> the ones used in our names.
+export const CHINESE = {
+  土豆: '马铃薯', 西红柿: '番茄', 胡萝卜: '红萝卜', 黄油: '牛油', 食用油: '食油', 大米: '米', 鸡肉: '鸡', 大蒜: '蒜头', 生姜: '姜', 尿布: '纸尿', 尿片: '纸尿',
+  方便面: '快熟面', 泡面: '快熟面', 砂糖: '白糖', 牛奶: '奶', 豆浆: '豆奶', 奶酪: '芝士', 洗头水: '洗发水', 罗非鱼: '非洲鱼', 椰奶: '椰浆', 葱头: '葱'
 };
 
 const words = s => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-// Every word typed must start a word in the item, in Malay or through its English meaning.
+const HAN = /\p{Script=Han}/u;
+const squash = s => words(s).join('');
+
+// item.text holds the item's words in every language. Each word typed must match. If whole words
+// match, those are the answer; if not, words that start the same way ('chick') count.
 export function search(items, query) {
   const asked = words(query);
   if (!asked.length) return items;
-  return items.filter(it => {
-    const have = words(`${it.name} ${it.unit} ${it.category}`);
-    const text = ` ${have.join(' ')} `;
-    return asked.every(w => have.some(h => h.startsWith(w)) || (Object.hasOwn(ENGLISH, w) ? ENGLISH[w] : []).some(m => text.includes(` ${m} `)));
+  const hit = whole => items.filter(it => {
+    const have = words(it.text), line = ` ${have.join(' ')} `, solid = squash(it.text);
+    return asked.every(w => {
+      if (HAN.test(w)) return solid.includes(w) || (Object.hasOwn(CHINESE, w) && solid.includes(CHINESE[w]));
+      if ((Object.hasOwn(ENGLISH, w) ? ENGLISH[w] : []).some(m => line.includes(` ${m} `))) return true;
+      return have.some(h => whole ? h === w || h === `${w}s` || h === `${w}es` || `${h}s` === w : h.startsWith(w));
+    });
   });
+  const exact = hit(true);
+  return exact.length ? exact : hit(false);
+}
+
+// How closely an item fits what was typed: 2 its whole category, 1 its name starts that way, 0 it only mentions it.
+export function closeness(item, query) {
+  const asked = words(query).filter(w => !/^\d/.test(w)), q = asked.join(' ');
+  if (!q) return 0;
+  const forms = [q, `${q}s`, `${q}es`, ...(Object.hasOwn(ENGLISH, q) ? ENGLISH[q] : []), ...(Object.hasOwn(CHINESE, q) ? [CHINESE[q]] : [])];
+  if (item.groups.some(g => forms.includes(words(g).join(' ')))) return 2;
+  const label = words(item.label).join(' ');
+  return forms.some(f => label.startsWith(f)) ? 1 : 0;
 }
 
 // stores: [{id, chain, district}], prices: {item: [[store index, sen, days ago]]}

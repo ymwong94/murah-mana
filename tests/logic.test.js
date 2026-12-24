@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from '../site/logic.js';
+import fs from 'node:fs';
+import { TEXT, unitText } from '../site/text.js';
+import { closeness, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from '../site/logic.js';
 
 const stores = [['aeon', 'P'], ['aeon', 'H'], ['billion', 'P'], ['econsave', 'H']].map(([chain, district], id) => ({ id, chain, district }));
 const data = { stores, prices: {
@@ -8,18 +10,47 @@ const data = { stores, prices: {
   2: [[0, 3600, 0], [2, 4100, 0], [3, 3500, 0]],
   3: [[2, 420, 0]] } };
 const all = () => true;
-const items = [{ name: 'AYAM BERSIH - STANDARD', unit: '1kg', category: 'AYAM' }, { name: 'TELUR GRED A', unit: '30 biji', category: 'TELUR' },
-  { name: 'MINYAK MASAK', unit: '5kg', category: 'MINYAK' }];
-const names = q => search(items, q).map(i => i.name);
+const items = ['AYAM BERSIH 1kg Chicken, cleaned 光鸡（标准）', 'TELUR AYAM GRED A 30 biji Chicken eggs, grade A 鸡蛋 A级 30粒',
+  'MINYAK MASAK 5kg Cooking oil 食油', 'TERUNG BULAT 1kg Round eggplant 圆茄子', 'UBI KENTANG 1kg Potatoes 马铃薯'].map((text, id) => ({ id, text }));
+const ids = q => search(items, q).map(i => i.id);
 
-test('search works in English and Malay', () => {
-  assert.deepEqual(names('chicken'), ['AYAM BERSIH - STANDARD']);
-  assert.deepEqual(names('ayam 1kg'), ['AYAM BERSIH - STANDARD']);
-  assert.deepEqual(names('eggs'), ['TELUR GRED A']);
-  assert.deepEqual(names('oil 5kg'), ['MINYAK MASAK']);
-  assert.deepEqual(names('nothing here'), []);
-  assert.deepEqual(names('constructor'), []);
-  assert.equal(names('  ').length, 3);
+test('search works in English, Chinese and Malay', () => {
+  assert.deepEqual(ids('chicken'), [0, 1]);
+  assert.deepEqual(ids('chick'), [0, 1]);
+  assert.deepEqual(ids('ayam 1kg'), [0]);
+  assert.deepEqual(ids('egg'), [1]);
+  assert.deepEqual(ids('oil 5kg'), [2]);
+  assert.deepEqual(ids('potato'), [4]);
+  assert.deepEqual(ids('鸡蛋'), [1]);
+  assert.deepEqual(ids('鸡蛋A级'), [1]);
+  assert.deepEqual(ids('土豆'), [4]);
+  assert.deepEqual(ids('nothing here'), []);
+  assert.deepEqual(ids('constructor'), []);
+  assert.equal(ids('  ').length, 5);
+});
+test('the thing itself comes before things that mention it', () => {
+  const chicken = { groups: ['AYAM', 'Chicken', '鸡肉'], label: 'Whole legs' }, curry = { groups: ['REMPAH', 'Spices', '香料'], label: 'Adabi chicken curry powder' };
+  for (const q of ['chicken', 'ayam', 'chicken 1kg', '鸡肉']) assert.ok(closeness(chicken, q) > closeness(curry, q), q);
+  assert.equal(closeness({ groups: ['TELUR', 'Eggs'], label: 'x' }, 'egg'), 2);
+  assert.equal(closeness(chicken, ''), 0);
+});
+test('every language has the same text', () => {
+  for (const lang of ['zh', 'ms']) {
+    assert.deepEqual(Object.keys(TEXT[lang]).sort(), Object.keys(TEXT.en).sort());
+    for (const k in TEXT.en) assert.equal(typeof TEXT[lang][k], typeof TEXT.en[k], `${lang}.${k}`);
+  }
+});
+test('every product name has English and Chinese', () => {
+  for (const [id, n] of Object.entries(JSON.parse(fs.readFileSync(new URL('../site/names.json', import.meta.url))))) {
+    assert.equal(n.length, 2, id);
+    assert.ok(n[0] && !/\p{Script=Han}/u.test(n[0]), id);
+    assert.match(n[1], /\p{Script=Han}/u, id);
+  }
+});
+test('pack sizes', () => {
+  assert.deepEqual(['30 biji', '1 batang', '1.5 liter', '+-450g', 'S80, M60', '100 beg'].map(u => unitText(u, 'en')), ['30 pcs', '1 pc', '1.5 litre', 'about 450 g', 'S80, M60', '100 bags']);
+  assert.deepEqual(['30 biji', '1.5 liter', '+-450g'].map(u => unitText(u, 'zh')), ['30粒', '1.5升', '约450 g']);
+  assert.equal(unitText('30 biji', 'ms'), '30 biji');
 });
 test('chains are ranked by their cheapest branch', () => {
   const r = chainsFor(data, 1, all);

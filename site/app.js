@@ -1,37 +1,71 @@
-import { CATEGORY, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from './logic.js';
+import { CATEGORY, STATE, TEXT, pick, unitText } from './text.js';
+import { closeness, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const saved = (() => { try { return JSON.parse(localStorage.getItem('murah-mana')) || {}; } catch { return {}; } })();
 const S = { state: saved.state, district: saved.district || '', off: new Set(Array.isArray(saved.off) ? saved.off : []),
-  basket: Array.isArray(saved.basket) ? saved.basket.filter(b => b && b.id && b.qty > 0) : [], shown: 60 };
+  basket: Array.isArray(saved.basket) ? saved.basket.filter(b => b && b.id && b.qty > 0) : [], shown: 60,
+  lang: Object.hasOwn(TEXT, saved.lang) ? saved.lang : (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()).find(l => Object.hasOwn(TEXT, l)) || 'en' };
 const PAGE = 60;
-let meta, items, data, byId, chainName, loading = 0;
+let T = TEXT[S.lang], meta, items, data, byId, chainName, loading = 0;
 
-const save = () => { try { localStorage.setItem('murah-mana', JSON.stringify({ state: S.state, district: S.district, off: [...S.off], basket: S.basket })); } catch { /* private mode */ } };
+const save = () => { try { localStorage.setItem('murah-mana', JSON.stringify({ state: S.state, district: S.district, off: [...S.off], basket: S.basket, lang: S.lang })); } catch { /* private mode */ } };
 const allow = s => !S.off.has(s.chain) && (!S.district || s.district === S.district);
 const day = ago => { const d = new Date(`${meta.updated}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - ago);
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); };
+  return d.toLocaleDateString(T.locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }); };
 const inBasket = id => S.basket.find(b => b.id === id);
-const place = () => S.district ? tidy(S.district) : S.state && meta.states.find(s => s.slug === S.state).name;
+const stateName = name => pick(STATE, name, S.lang) || name;
+const place = () => S.district ? tidy(S.district) : stateName(meta.states.find(s => s.slug === S.state).name);
+const categoryName = c => pick(CATEGORY, c, S.lang) || (c ? tidy(c) : T.other);
+const malay = it => it.label === it.ms ? '' : `<small class="ms" lang="ms">${esc(it.ms)}</small>`;
+
+function useLanguage() {
+  T = TEXT[S.lang];
+  document.documentElement.lang = S.lang;
+  document.title = T.title;
+  document.querySelectorAll('[data-t]').forEach(e => { e.textContent = T[e.dataset.t]; });
+  document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === S.lang));
+  $('langs').setAttribute('aria-label', T.language);
+  $('q').placeholder = T.hint;
+}
+
+// Everything built from the data that carries words, so a language change can rebuild it.
+function nameThings() {
+  for (const it of items) {
+    it.label = S.lang === 'ms' ? it.ms : it.names?.[S.lang === 'zh' ? 1 : 0] || it.ms;
+    it.unit = unitText(it.pack, S.lang);
+  }
+  items.sort((a, b) => a.label.localeCompare(b.label, S.lang));
+  $('source').textContent = T.source(day(meta.days - 1), day(0), meta.updated.slice(0, 4), meta.chains.reduce((n, c) => n + c.stores, 0), meta.chains.length);
+  $('state').innerHTML = meta.states.map(s => `<option value="${esc(s.slug)}">${esc(stateName(s.name))}</option>`).join('');
+  $('state').value = S.state;
+  const chosen = $('category').value;
+  $('category').innerHTML = `<option value="">${esc(T.allCategories)}</option>` + [...new Set(items.map(i => i.category))]
+    .sort((a, b) => categoryName(a).localeCompare(categoryName(b), S.lang)).map(c => `<option value="${esc(c)}">${esc(categoryName(c))}</option>`).join('');
+  $('category').value = chosen;
+}
+
+function drawDistricts() {
+  const info = meta.states.find(s => s.slug === S.state);
+  if (!info.districts.includes(S.district)) S.district = '';
+  $('district').innerHTML = `<option value="">${esc(T.allOf(stateName(info.name)))}</option>` + info.districts.map(d => `<option value="${esc(d)}">${esc(tidy(d))}</option>`).join('');
+  $('district').value = S.district;
+}
 
 async function json(name) {
-  const r = await fetch(`data/${name}`);
+  const r = await fetch(name);
   if (!r.ok) throw new Error(`${name}: ${r.status}`);
   return r.json();
 }
 
 async function loadState() {
   const mine = ++loading;
-  $('status').textContent = 'Loading prices…';
-  const raw = await json(`state-${S.state}.json`);
+  $('status').textContent = T.loading;
+  const raw = await json(`data/state-${S.state}.json`);
   if (mine !== loading) return;
   data = { prices: raw.prices, stores: raw.stores.map(([id, chain, name, address, district]) => ({ id, chain, name, address, district })) };
-  const info = meta.states.find(s => s.slug === S.state);
-  if (!info.districts.includes(S.district)) S.district = '';
-  $('district').innerHTML = `<option value="">All of ${esc(info.name)}</option>` + info.districts.map(d => `<option value="${esc(d)}">${esc(tidy(d))}</option>`).join('');
-  $('district').value = S.district;
+  drawDistricts();
   drawChains();
   draw();
 }
@@ -40,7 +74,7 @@ function drawChains() {
   const here = meta.chains.filter(c => data.stores.some(s => s.chain === c.id && (!S.district || s.district === S.district)));
   $('chains').innerHTML = here.map(c => `<label for="c-${esc(c.id)}"><input type="checkbox" id="c-${esc(c.id)}" value="${esc(c.id)}"${S.off.has(c.id) ? '' : ' checked'}>${esc(c.name)}</label>`).join('');
   const on = here.filter(c => !S.off.has(c.id)).length;
-  $('chainsum').textContent = on === here.length ? `Comparing ${plural(on, 'supermarket chain')} here` : `Comparing ${on} of ${plural(here.length, 'supermarket chain')}`;
+  $('chainsum').textContent = T.comparing(on, here.length);
 }
 
 function draw() {
@@ -60,25 +94,28 @@ function drawPrices() {
     .map(it => ({ it, chains: chainsFor(data, it.id, allow) })).filter(x => x.chains.length);
   const gap = x => x.chains.at(-1).best.sen - x.chains[0].best.sen;
   if ($('sort').value === 'gap') list.sort((a, b) => gap(b) - gap(a));
-  if ($('sort').value === 'chains') list.sort((a, b) => b.chains.length - a.chains.length);
-  $('status').textContent = list.length ? `${plural(list.length, 'item')} with prices in ${place()}` : `Nothing found in ${place()}. Try another word, district or category, or turn more supermarkets on.`;
+  if ($('sort').value === 'chains') {
+    const q = $('q').value, seen = x => x.chains.reduce((n, c) => n + c.offers.length, 0);
+    list.sort((a, b) => closeness(b.it, q) - closeness(a.it, q) || b.chains.length - a.chains.length || seen(b) - seen(a));
+  }
+  $('status').textContent = list.length ? T.found(list.length, place()) : T.none(place());
   $('tags').innerHTML = list.slice(0, S.shown).map(({ it, chains }) => {
     const [top, ...rest] = chains, save = gap({ chains });
-    return `<article class="tag"><div><h3><button data-open="${it.id}">${esc(it.label)}</button></h3><span class="unit">${esc(it.unit)}</span></div>
+    return `<article class="tag"><div><h3><button data-open="${it.id}">${esc(it.label)}</button></h3>${malay(it)}<span class="unit">${esc(it.unit)}</span></div>
       <div class="best"><span><strong>${esc(chainName[top.chain])}</strong><small>${esc(day(top.best.ago))}</small></span><span class="price">${rm(top.best.sen)}</span></div>
-      <div class="rest">${rest.slice(0, 3).map(c => `<p><span>${esc(chainName[c.chain])}</span><b>${rm(c.best.sen)}</b></p>`).join('') || '<p>No other chain has a recent price.</p>'}
-      ${save ? `<p class="save">${rm(save)} less than ${esc(chainName[chains.at(-1).chain])}</p>` : ''}</div>
+      <div class="rest">${rest.slice(0, 3).map(c => `<p><span>${esc(chainName[c.chain])}</span><b>${rm(c.best.sen)}</b></p>`).join('') || `<p>${esc(T.alone)}</p>`}
+      ${save ? `<p class="save">${esc(T.less(rm(save), chainName[chains.at(-1).chain]))}</p>` : ''}</div>
       ${addButton(it.id)}</article>`;
   }).join('');
   $('more').hidden = list.length <= S.shown;
 }
 
-const addButton = id => `<button class="add ${inBasket(id) ? 'plain' : 'solid'}" data-add="${id}">${inBasket(id) ? 'In basket, remove' : 'Add to basket'}</button>`;
+const addButton = id => `<button class="add ${inBasket(id) ? 'plain' : 'solid'}" data-add="${id}">${esc(inBasket(id) ? T.remove : T.add)}</button>`;
 
 function openItem(id) {
   const it = byId.get(id), chains = chainsFor(data, id, allow), most = Math.max(...chains.map(c => c.best.sen));
-  $('detail').innerHTML = `<div class="dhead"><div><h2 id="dname">${esc(it.label)}</h2><p>${esc(it.unit)}, lowest price per chain in ${esc(place())}</p></div><button data-close>Close</button></div>
-    <div class="dbody">${chains.map(c => `<details class="chain"><summary><span><b>${esc(chainName[c.chain])}</b><small>${esc(tidy(c.best.store.name))}, ${esc(day(c.best.ago))}. ${c.offers.length > 1 ? `See ${c.offers.length} branches` : 'See branch'}</small></span><b>${rm(c.best.sen)}</b><span class="bar"><i style="width:${c.best.sen / most * 100}%"></i></span></summary>
+  $('detail').innerHTML = `<div class="dhead"><div><h2 id="dname">${esc(it.label)}</h2>${malay(it)}<p>${esc(T.perChain(it.unit, place()))}</p></div><button data-close>${esc(T.close)}</button></div>
+    <div class="dbody">${chains.map(c => `<details class="chain"><summary><span><b>${esc(chainName[c.chain])}</b><small>${esc(`${T.seen(tidy(c.best.store.name), day(c.best.ago))}${T.space}${T.branches(c.offers.length)}`)}</small></span><b>${rm(c.best.sen)}</b><span class="bar"><i style="width:${c.best.sen / most * 100}%"></i></span></summary>
       ${c.offers.map(o => `<p class="branch"><span>${esc(tidy(o.store.name))}<small>${esc(tidy(o.store.address))}</small></span><span><b>${rm(o.sen)}</b><small>${esc(day(o.ago))}</small></span></p>`).join('')}</details>`).join('')}
     <div class="actions">${addButton(id)}</div></div>`;
   if (!$('detail').open) $('detail').showModal();
@@ -87,29 +124,35 @@ function openItem(id) {
 function drawBasket() {
   const lines = S.basket.filter(b => byId.has(b.id));
   if (!lines.length) {
-    $('view-basket').innerHTML = '<div class="empty"><h2>Your basket is empty</h2><p>Add the groceries you buy, and this page works out which store is cheapest for all of them together.</p><a href="#prices">Browse prices</a></div>';
+    $('view-basket').innerHTML = `<div class="empty"><h2>${esc(T.empty)}</h2><p>${esc(T.emptyHelp)}</p><a href="#prices">${esc(T.browse)}</a></div>`;
     return;
   }
   const n = lines.length, ranked = basketStores(data, lines, allow), chains = bestPerChain(ranked), pair = bestPair(ranked), top = chains[0];
-  const where = s => `${esc(tidy(s.name))}${s.district ? `, ${esc(tidy(s.district))}` : ''}`;
+  const where = s => tidy(s.name) + (s.district ? `, ${tidy(s.district)}` : '');
   const helps = pair && (pair.found > top.found || pair.total < top.total);
   const full = chains.filter(c => c.found === n), part = chains.filter(c => c.found < n);
   // A shorter list always looks cheaper, so show what the same items cost at the top store.
   const row = c => {
-    const lost = lines.filter((_, i) => c.line[i] === null).map(b => esc(byId.get(b.id).label));
+    const lost = lines.filter((_, i) => c.line[i] === null).map(b => byId.get(b.id).label);
     const same = c !== top && c.line.every((x, i) => x === null || top.line[i] !== null) ? c.line.reduce((t, x, i) => x === null ? t : t + top.line[i], 0) : null;
-    return `<p class="row"><span>${esc(chainName[c.store.chain])}<small>${where(c.store)}</small>${lost.length ? `<small class="short">No price for ${lost.join(', ')}</small>${same === null ? '' : `<small>The same ${plural(c.found, 'item')} at ${esc(chainName[top.store.chain])}: ${rm(same)}</small>`}` : ''}</span><b>${rm(c.total)}${lost.length ? `<small>${c.found} of ${n} items</small>` : ''}</b></p>`;
+    return `<p class="row"><span>${esc(chainName[c.store.chain])}<small>${esc(where(c.store))}</small>${lost.length ? `<small class="short">${esc(T.lost(lost))}</small>${same === null ? '' : `<small>${esc(T.same(c.found, chainName[top.store.chain], rm(same)))}</small>`}` : ''}</span><b>${rm(c.total)}${lost.length ? `<small>${esc(T.count(c.found, n))}</small>` : ''}</b></p>`;
   };
-  $('view-basket').innerHTML = `<div class="cols"><div><h2>Your basket</h2>
-    ${lines.map(b => { const it = byId.get(b.id), here = chainsFor(data, b.id, allow)[0];
-      return `<div class="line"><span>${esc(it.label)}<small>${esc(it.unit)}. ${here ? `From ${rm(here.best.sen)} at ${esc(chainName[here.chain])}` : `No recent price in ${esc(place())}`}</small></span>
-        <span class="qty"><button data-less="${b.id}" aria-label="One less ${esc(it.label)}">−</button><output>${b.qty}</output><button data-plus="${b.id}" aria-label="One more ${esc(it.label)}">+</button></span></div>`; }).join('')}
-    <div class="actions"><button class="plain" data-clear>Empty basket</button></div></div>
-    <div>${top ? `<div class="win"><h2>${esc(chainName[top.store.chain])}</h2><p class="price">${rm(top.total)}</p><p>${where(top.store)}</p><p>${top.found === n ? `${ranked.filter(r => r.found === n).length > 1 ? 'Cheapest' : 'The only'} store with a price for ${n === 1 ? 'your item' : `all ${n} items`}` : `Has prices for ${top.found} of your ${n} items. No store has them all.`}</p></div>
-      ${helps ? `<div class="two"><h3>${pair.found > top.found ? `Two stops cover ${pair.found} of ${n} items for ${rm(pair.total)}` : `Two stops would save ${rm(top.total - pair.total)}`}</h3><p>${where(pair.a.store)} and ${where(pair.b.store)}, buying each item where it is cheaper${pair.found > top.found ? '' : `. Total ${rm(pair.total)}`}.${S.district ? '' : ' Pick a district to keep both stops close.'}</p></div>` : ''}
-      ${full.length ? `<h3>Has every item</h3>${full.map(row).join('')}` : ''}
-      ${part.length ? `<h3 class="gap">Missing some items</h3>${part.map(row).join('')}` : ''}`
-    : `<p>No supermarket in ${esc(place())} has a recent price for these items.</p>`}</div></div>`;
+  const line = b => {
+    const it = byId.get(b.id), here = chainsFor(data, b.id, allow)[0];
+    return `<div class="line"><span>${esc(it.label)}${malay(it)}<small>${esc(it.unit)} · ${esc(here ? T.from(rm(here.best.sen), chainName[here.chain]) : T.noPrice(place()))}</small></span>
+      <span class="qty"><button data-less="${b.id}" aria-label="${esc(T.oneLess(it.label))}">−</button><output>${b.qty}</output><button data-plus="${b.id}" aria-label="${esc(T.oneMore(it.label))}">+</button></span></div>`;
+  };
+  const verdict = () => top.found < n ? T.partial(top.found, n) : ranked.filter(r => r.found === n).length > 1 ? T.cheapest(n) : T.only(n);
+  const two = () => { const wider = pair.found > top.found;
+    return `<div class="two"><h3>${esc(wider ? T.twoCover(pair.found, n, rm(pair.total)) : T.twoSave(rm(top.total - pair.total)))}</h3>
+      <p>${esc([T.twoHow(where(pair.a.store), where(pair.b.store)), wider ? '' : T.total(rm(pair.total)), S.district ? '' : T.near].filter(Boolean).join(T.space))}</p></div>`; };
+  $('view-basket').innerHTML = `<div class="cols"><div><h2>${esc(T.yours)}</h2>${lines.map(line).join('')}
+    <div class="actions"><button class="plain" data-clear>${esc(T.clear)}</button></div></div>
+    <div>${top ? `<div class="win"><h2>${esc(chainName[top.store.chain])}</h2><p class="price">${rm(top.total)}</p><p>${esc(where(top.store))}</p><p>${esc(verdict())}</p></div>
+      ${helps ? two() : ''}
+      ${full.length ? `<h3>${esc(T.full)}</h3>${full.map(row).join('')}` : ''}
+      ${part.length ? `<h3 class="gap">${esc(T.part)}</h3>${part.map(row).join('')}` : ''}`
+    : `<p>${esc(T.nowhere(place()))}</p>`}</div></div>`;
 }
 
 function change(id, by) {
@@ -123,7 +166,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) { if (e.target === $('detail')) $('detail').close(); return; }
   const d = b.dataset, was = Object.keys(d)[0], id = Number(d[was]);
-  if (was === 'open') openItem(id);
+  if (was === 'lang') { S.lang = d.lang; save(); useLanguage(); if (data) { nameThings(); drawDistricts(); drawChains(); draw(); } }
+  else if (was === 'open') openItem(id);
   else if (was === 'close') $('detail').close();
   else if (was === 'add') { change(id, inBasket(id) ? -inBasket(id).qty : 1); if ($('detail').open) openItem(id); }
   else if (was === 'plus' || was === 'less') change(id, was === 'plus' ? 1 : -1);
@@ -142,21 +186,21 @@ addEventListener('hashchange', () => { draw(); scrollTo(0, 0); });
 function fail(err) {
   console.error(err);
   $('tags').innerHTML = '';
-  $('status').textContent = meta ? 'These prices did not load. Check your connection and reload the page.' : 'There is no price data here yet. Run "python etl/build_data.py" to fetch it.';
+  $('status').textContent = meta ? T.failed : T.noData;
 }
 
+useLanguage();
 try {
-  let rows;
-  [meta, rows] = await Promise.all([json('meta.json'), json('items.json')]);
-  items = rows.map(([id, name, unit, group, category]) => ({ id, name, label: tidy(name), unit: (unit || '').toLowerCase(), category: category || group || 'Other' }));
+  let rows, names;
+  [meta, rows, names] = await Promise.all([json('data/meta.json'), json('data/items.json'), json('names.json')]);
+  items = rows.map(([id, name, pack, group, category]) => {
+    const c = category || group || '', n = names[id];
+    const groups = [c, ...(Object.hasOwn(CATEGORY, c) ? CATEGORY[c] : [])];
+    return { id, ms: tidy(name), names: n, pack, category: c, groups, text: [name, ...(n || []), pack, unitText(pack, 'zh'), ...groups].join(' ') };
+  });
   byId = new Map(items.map(i => [i.id, i]));
   chainName = Object.fromEntries(meta.chains.map(c => [c.id, c.name]));
-  $('source').textContent = `Prices seen from ${day(meta.days - 1)} to ${day(0)} ${meta.updated.slice(0, 4)}, at ${plural(meta.chains.reduce((n, c) => n + c.stores, 0), 'branch', 'branches')} of ${plural(meta.chains.length, 'supermarket chain')}.`;
-  $('state').innerHTML = meta.states.map(s => `<option value="${esc(s.slug)}">${esc(s.name)}</option>`).join('');
   if (!meta.states.some(s => s.slug === S.state)) S.state = (meta.states.find(s => s.slug === 'selangor') || meta.states[0]).slug;
-  $('state').value = S.state;
-  const label = c => Object.hasOwn(CATEGORY, c) ? CATEGORY[c] : tidy(c);
-  $('category').innerHTML = '<option value="">All categories</option>' + [...new Set(items.map(i => i.category))].sort((a, b) => label(a).localeCompare(label(b)))
-    .map(c => `<option value="${esc(c)}">${esc(label(c))}</option>`).join('');
+  nameThings();
   await loadState();
 } catch (err) { fail(err); }
