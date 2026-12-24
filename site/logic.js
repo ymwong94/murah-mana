@@ -115,8 +115,17 @@ export function bestPair(ranked) {
   return best;
 }
 
+// Is today's lowest price good? lows: the lowest price in each two-week stretch, oldest first, today last.
+export function judge(lows) {
+  const now = lows?.at(-1), past = (lows || []).slice(0, -1).filter(x => x !== null).sort((a, b) => a - b);
+  if (!now || past.length < 6) return null;
+  const mid = past.length / 2, usual = Math.round((past[Math.floor(mid - 0.5)] + past[Math.floor(mid)]) / 2);
+  const kind = now <= past[0] && now <= usual * 0.97 ? 'lowest' : now <= usual * 0.93 ? 'good' : now >= usual * 1.1 ? 'high' : 'usual';
+  return { kind, now, usual, months: Math.round((lows.length - lows.findIndex(x => x !== null)) * 14 / 30.4) };
+}
+
 export const rm = sen => `RM${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const KEEP = /^(AEON|BIG|NSK|TF|TMG|CKS|KL|KLIA|USJ|SS\d*|PJ|MITC|UHT|II|III|IV|BHD|SDN|\(M\))$/;
+const KEEP = /^(AEON|BIG|NSK|TF|TMG|CKS|KL|KLIA|WP|USJ|SS\d*|PJ|MITC|UHT|II|III|IV|BHD|SDN|\(M\))$/;
 export const tidy = s => (s || '').split(/\s+/).map(w => KEEP.test(w) || /\d/.test(w) && w.length < 4 ? w
   : w === w.toUpperCase() ? w.toLowerCase().replace(/(^|[^\p{L}\p{N}'’])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : w).join(' ');

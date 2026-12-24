@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { TEXT, unitText } from '../site/text.js';
-import { closeness, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from '../site/logic.js';
+import { STATE, TEXT, pick, unitText } from '../site/text.js';
+import { ticks } from '../site/chart.js';
+import { closeness, judge, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from '../site/logic.js';
 
 const stores = [['aeon', 'P'], ['aeon', 'H'], ['billion', 'P'], ['econsave', 'H']].map(([chain, district], id) => ({ id, chain, district }));
 const data = { stores, prices: {
@@ -74,4 +75,23 @@ test('text', () => {
   assert.equal(rm(123456), 'RM1,234.56');
   assert.equal(tidy('AEON BIG SUBANG JAYA'), 'AEON BIG Subang Jaya');
   assert.equal(tidy("LOTUS'S KAJANG (SELANGOR)"), "Lotus's Kajang (Selangor)");
+});
+test('a price is judged against its own past', () => {
+  const past = [1000, 1000, 1050, 980, 1000, 1020, 1000], kind = now => judge([null, ...past, now]).kind;
+  assert.deepEqual([900, 960, 1000, 1100].map(kind), ['lowest', 'lowest', 'usual', 'high']);
+  assert.equal(judge([700, ...past, 900]).kind, 'good');
+  assert.equal(judge(Array(26).fill(250).concat(250)).kind, 'usual', 'a fixed price is never a bargain');
+  assert.equal(judge(Array(26).fill(1000).concat(800)).months, 12);
+  assert.equal(judge([1000, 1000, 900]), null);
+  assert.equal(judge(undefined), null);
+});
+test('chart scale covers the prices', () => {
+  for (const [a, b] of [[250, 250], [879, 1190], [1849, 5040], [5, 5], [20, 90000]]) {
+    const t = ticks(a, b);
+    assert.ok(t[0] <= a && t.at(-1) >= b && t.length <= 6, `${a} ${b} ${t}`);
+  }
+});
+test('area names', () => {
+  assert.deepEqual(['en', 'zh', 'ms'].map(l => pick(STATE, 'Klang Valley', l)), ['Klang Valley', '巴生谷', 'Lembah Klang']);
+  assert.equal(pick(STATE, 'Johor', 'ms'), null);
 });

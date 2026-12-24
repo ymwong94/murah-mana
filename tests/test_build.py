@@ -44,7 +44,8 @@ def test_previous_month_fills_in_but_stale_prices_do_not(built):
 def test_chains_and_states(built):
     meta = built[1]("meta.json")
     assert meta["updated"] == "2026-12-03"
-    assert [s["name"] for s in meta["states"]] == ["Johor", "Selangor"]
+    assert [s["name"] for s in meta["states"]] == ["Klang Valley", "Johor", "Selangor"]
+    assert sum(c["stores"] for c in meta["chains"]) == 5
     assert {c["id"] for c in meta["chains"]} == {"aeon", "aeon-big", "billion", "econsave"}
     assert "Jaya Grocer" in built[0]["absent"]
 
@@ -62,3 +63,24 @@ def test_chain_names(name, want):
 def test_damaged_signs_are_repaired():
     assert build_data.clean("UDANG  (b\t% 61 EKOR)") == "UDANG (\u2265 61 EKOR)"
     assert build_data.clean("IKAN (b\t$ 4 EKOR)") == "IKAN (\u2264 4 EKOR)"
+
+
+def test_klang_valley_joins_kl_putrajaya_and_nearby_selangor():
+    assert build_data.areas_of("W.P. Kuala Lumpur", "Cheras") == ["W.P. Kuala Lumpur", "Klang Valley"]
+    assert build_data.areas_of("Selangor", "Petaling") == ["Selangor", "Klang Valley"]
+    assert build_data.areas_of("Selangor", "Sabak Bernam") == ["Selangor"]
+    assert build_data.areas_of("Johor", "Muar") == ["Johor"]
+
+
+def test_history_ends_at_todays_lowest_price(built):
+    now = built[1]("state-selangor.json")["prices"]
+    past = built[1]("history-selangor.json")
+    assert set(past) == set(now)
+    for item, (low, mid) in past.items():
+        assert len(low) == len(mid) == build_data.STRETCHES
+        assert low[-1] == min(sen for _, sen, _ in now[item])
+    assert past["2"][0][-3] == 2000 and past["2"][0][-2] is None
+
+
+def test_months_cross_the_year():
+    assert build_data.months(dt.date(2026, 1, 31), 70) == ["2025-11", "2025-12", "2026-01"]

@@ -4,7 +4,9 @@
     python etl/build_data.py --source some/dir  # use parquet files already on disk
 """
 import argparse, datetime as dt, json, re, sys, tempfile, urllib.error, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
 
 import duckdb
 
@@ -15,15 +17,24 @@ SKIP_TYPES = re.compile(r"BASAH|BORONG|RESTORAN|MAKAN|TANI|MEDAN|KATERER", re.I)
 # Hand-typed prices contain slips (RM1.59 for RM15.90). Outside this range of the
 # item's national median, a price is treated as a slip and left out.
 LOW, HIGH = 0.4, 2.5
+# Price history: this many stretches of `days` days, newest last. 27 x 14 days is a year.
+STRETCHES = 27
+# Areas people shop across, made from several states. None means the whole state.
+AREAS = {"Klang Valley": {"W.P. Kuala Lumpur": None, "W.P. Putrajaya": None,
+                          "Selangor": {"Petaling", "Petaling Jaya", "Klang", "Gombak", "Hulu Langat", "Sepang"}}}
 
 
-def months(today):
-    last = today.replace(day=1) - dt.timedelta(days=1)
-    return [f"{last:%Y-%m}", f"{today:%Y-%m}"]
+def months(today, back):
+    """Every month from `back` days ago to today, oldest first."""
+    day, out = today - dt.timedelta(days=back), []
+    while (day.year, day.month) <= (today.year, today.month):
+        out.append(f"{day:%Y-%m}")
+        day = (day.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    return out
 
 
-def fetch(source, today, workdir):
-    """Return (item file, premise file, [price files]). One missing month is normal."""
+def fetch(source, today, back, workdir):
+    """Return (item file, premise file, [price files]). A missing month is normal, but not the last two."""
     def get(name, optional=False):
         if not source.startswith("http"):
             path = Path(source) / name
@@ -41,10 +52,16 @@ def fetch(source, today, workdir):
             if optional and e.code in (403, 404):
                 return None
             raise
-    prices = [p for m in months(today) if (p := get(f"pricecatcher_{m}.parquet", True))]
-    if not prices:
+    with ThreadPoolExecutor(4) as pool:
+        prices = list(pool.map(lambda m: get(f"pricecatcher_{m}.parquet", True), months(today, back)))
+    if not any(prices[-2:]):
         raise SystemExit("No price file for this month or last month")
-    return get("lookup_item.parquet"), get("lookup_premise.parquet"), prices
+    return get("lookup_item.parquet"), get("lookup_premise.parquet"), [p for p in prices if p]
+
+
+def areas_of(state, district):
+    return [state] + [name for name, parts in AREAS.items()
+                      if state in parts and (parts[state] is None or district in parts[state])]
 
 
 def match_chain(name, premise_type, chains):
@@ -64,10 +81,41 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+def price_history(db, stores, used):
+    """{area: {item: [[lowest price], [middle price]]}} in sen, one number per stretch, oldest first.
+
+    Each stretch follows the same rules as today's prices (newest price per store, far-off prices
+    left out), so today's lowest price can be compared fairly with earlier ones.
+    """
+    db.execute("CREATE TABLE place (p BIGINT, area VARCHAR)")
+    db.executemany("INSERT INTO place VALUES (?, ?)",
+                   [(p, a) for p, (_, _, _, state, district) in stores.items() for a in areas_of(state, district)])
+    rows = db.execute("""
+        WITH mid AS (SELECT i, ago, median(price) m FROM past GROUP BY i, ago),
+             now AS (SELECT p, i, ago, arg_max(price, date) price FROM past JOIN mid USING (i, ago)
+                     WHERE price BETWEEN m * ? AND m * ? GROUP BY p, i, ago)
+        SELECT area, i, ago, min(price), median(price), count(*) FROM now JOIN place USING (p) GROUP BY area, i, ago
+    """, [LOW, HIGH]).fetchall()
+    found = {}
+    for area, i, ago, low, mid, n in rows:
+        if i in used:
+            found.setdefault(area, {}).setdefault(i, {})[ago] = (round(low * 100), round(mid * 100), n)
+    out = {}
+    for area, items in found.items():
+        for i, by in items.items():
+            if 0 not in by:
+                continue
+            # With far fewer stores checked, the lowest price is higher by chance, so skip that stretch.
+            enough = median(n for _, _, n in by.values()) / 2
+            kept = [by.get(k) if k == 0 or (k in by and by[k][2] >= enough) else None for k in range(STRETCHES - 1, -1, -1)]
+            out.setdefault(area, {})[str(i)] = [[x and x[0] for x in kept], [x and x[1] for x in kept]]
+    return out
+
+
 def build(source, out, today, days=14):
     chains = json.loads((ROOT / "etl/chains.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
-        item_f, premise_f, price_fs = fetch(source, today, tmp)
+        item_f, premise_f, price_fs = fetch(source, today, days * STRETCHES + 31, tmp)
         db = duckdb.connect()
         db.execute("CREATE TABLE raw AS SELECT CAST(date AS DATE) date, CAST(premise_code AS BIGINT) p, "
                    "CAST(item_code AS BIGINT) i, CAST(price AS DOUBLE) price "
@@ -82,6 +130,8 @@ def build(source, out, today, days=14):
     if latest is None:
         raise SystemExit("The price files hold no usable rows")
     start = latest - dt.timedelta(days=days - 1)
+    db.execute("CREATE TABLE past AS SELECT *, (? - date) // ? AS ago FROM raw WHERE date <= ? AND date > ?",
+               [latest, days, latest, latest - dt.timedelta(days=days * STRETCHES)])
     db.execute("DELETE FROM raw WHERE date < ? OR date > ?", [start, latest])
 
     stores = {}
@@ -98,20 +148,25 @@ def build(source, out, today, days=14):
     dropped = db.execute("SELECT count(*) FROM raw JOIN (SELECT i, median(price) m FROM raw GROUP BY i) USING (i) "
                          "WHERE price NOT BETWEEN m * ? AND m * ?", [LOW, HIGH]).fetchone()[0]
 
-    states, used, chain_stores = {}, set(), {}
+    states, used, chain_stores, counted = {}, set(), {}, set()
     for p, i, price, date in rows:
         if p not in stores or i not in known:
             continue
         chain, name, address, state, district = stores[p]
-        s = states.setdefault(state, {"stores": [], "prices": {}, "_at": {}})
-        if p not in s["_at"]:
-            s["_at"][p] = len(s["stores"])
-            s["stores"].append([p, chain, name, address, district])
+        for area in areas_of(state, district):
+            s = states.setdefault(area, {"stores": [], "prices": {}, "_at": {}})
+            if p not in s["_at"]:
+                s["_at"][p] = len(s["stores"])
+                s["stores"].append([p, chain, name, address, district])
+            s["prices"].setdefault(str(i), []).append([s["_at"][p], round(price * 100), (latest - date).days])
+        if p not in counted:
+            counted.add(p)
             chain_stores[chain] = chain_stores.get(chain, 0) + 1
-        s["prices"].setdefault(str(i), []).append([s["_at"][p], round(price * 100), (latest - date).days])
         used.add(i)
     if not states:
         raise SystemExit("No supermarket prices matched; check etl/chains.json")
+
+    history = price_history(db, stores, used)
 
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -122,11 +177,12 @@ def build(source, out, today, days=14):
         (out / name).write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
     index = []
-    for state in sorted(states):
+    for state in sorted(states, key=lambda n: (n not in AREAS, n)):
         s = states[state]
         s.pop("_at")
         write(f"state-{slug(state)}.json", s)
-        index.append({"name": state, "slug": slug(state), "stores": len(s["stores"]),
+        write(f"history-{slug(state)}.json", history.get(state, {}))
+        index.append({"name": state, "slug": slug(state), "area": state in AREAS, "stores": len(s["stores"]),
                       "districts": sorted({x[4] for x in s["stores"] if x[4]})})
     write("items.json", [[r[0], clean(r[1]), *r[2:]] for r in sorted(items, key=lambda r: r[1] or "") if r[0] in used])
     write("meta.json", {"updated": str(latest), "from": str(start), "days": days, "states": index,

@@ -18,7 +18,7 @@ python etl/build_data.py --show-unmatched
 python -m http.server -d site 8000
 ```
 
-Then open http://localhost:8000. The first command after the install downloads this month's and last month's prices.
+Then open http://localhost:8000. The first command after the install downloads about a year of prices (30 MB).
 
 ## Put it online
 
@@ -29,6 +29,12 @@ fetches new prices every morning and publishes the site.
 
 - **Price per store:** the newest one from the last 14 days, with its date shown.
 - **Price per chain:** its cheapest branch in the chosen area.
+- **Klang Valley:** KL, Putrajaya and the Selangor districts of Petaling, Petaling Jaya, Klang, Gombak,
+  Hulu Langat and Sepang. Change it in `AREAS` in `etl/build_data.py`.
+- **Good price or not:** the last year is split into two-week stretches, each following the same rules as
+  today's prices. Today's lowest price in the area is compared with the middle of the earlier lowest prices:
+  7% under is "below usual", 10% over is "above usual", and matching or beating every stretch (and at least
+  3% under usual) is "lowest". Stretches where far fewer stores were checked are skipped.
 - **Basket:** totals are for one branch. A store with more of your items always ranks above one with fewer.
 - **Typing slips:** prices under 0.4 or over 2.5 times an item's national median are left out.
   That was 0.3% of rows in December 2026. A very deep discount could be dropped with them.

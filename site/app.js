@@ -1,5 +1,6 @@
 import { CATEGORY, STATE, TEXT, pick, unitText } from './text.js';
-import { closeness, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from './logic.js';
+import { drawChart } from './chart.js';
+import { closeness, judge, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -8,12 +9,13 @@ const S = { state: saved.state, district: saved.district || '', off: new Set(Arr
   basket: Array.isArray(saved.basket) ? saved.basket.filter(b => b && b.id && b.qty > 0) : [], shown: 60,
   lang: Object.hasOwn(TEXT, saved.lang) ? saved.lang : (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()).find(l => Object.hasOwn(TEXT, l)) || 'en' };
 const PAGE = 60;
-let T = TEXT[S.lang], meta, items, data, byId, chainName, loading = 0;
+let T = TEXT[S.lang], meta, items, data, past = {}, byId, chainName, loading = 0;
 
 const save = () => { try { localStorage.setItem('murah-mana', JSON.stringify({ state: S.state, district: S.district, off: [...S.off], basket: S.basket, lang: S.lang })); } catch { /* private mode */ } };
 const allow = s => !S.off.has(s.chain) && (!S.district || s.district === S.district);
-const day = ago => { const d = new Date(`${meta.updated}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - ago);
-  return d.toLocaleDateString(T.locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }); };
+const dateAgo = ago => { const d = new Date(`${meta.updated}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - ago); return d; };
+const show = (d, how) => d.toLocaleDateString(T.locale, { timeZone: 'UTC', ...how });
+const day = ago => show(dateAgo(ago), { day: 'numeric', month: 'short' });
 const inBasket = id => S.basket.find(b => b.id === id);
 const stateName = name => pick(STATE, name, S.lang) || name;
 const place = () => S.district ? tidy(S.district) : stateName(meta.states.find(s => s.slug === S.state).name);
@@ -62,8 +64,10 @@ async function json(name) {
 async function loadState() {
   const mine = ++loading;
   $('status').textContent = T.loading;
-  const raw = await json(`data/state-${S.state}.json`);
+  // Prices still show if the history does not load.
+  const [raw, history] = await Promise.all([json(`data/state-${S.state}.json`), json(`data/history-${S.state}.json`).catch(() => ({}))]);
   if (mine !== loading) return;
+  past = history;
   data = { prices: raw.prices, stores: raw.stores.map(([id, chain, name, address, district]) => ({ id, chain, name, address, district })) };
   drawDistricts();
   drawChains();
@@ -88,20 +92,28 @@ function draw() {
   basket ? drawBasket() : drawPrices();
 }
 
+// The history covers every store in the area, so it says nothing about a dearer price left by a filter.
+const verdictFor = (id, sen) => { const v = judge(past[id]?.[0]); return v && v.now === sen ? v : null; };
+const badge = v => v && v.kind !== 'usual' ? `<p class="badge ${v.kind}">${esc(T.verdict(v.kind, v.months))}</p>` : '';
+
 function drawPrices() {
   const cat = $('category').value;
   const list = search(cat ? items.filter(i => i.category === cat) : items, $('q').value)
     .map(it => ({ it, chains: chainsFor(data, it.id, allow) })).filter(x => x.chains.length);
   const gap = x => x.chains.at(-1).best.sen - x.chains[0].best.sen;
+  if ($('sort').value === 'deal') {
+    const off = x => { const v = verdictFor(x.it.id, x.chains[0].best.sen); return v ? v.now / v.usual : 9; };
+    list.sort((a, b) => off(a) - off(b));
+  }
   if ($('sort').value === 'gap') list.sort((a, b) => gap(b) - gap(a));
   if ($('sort').value === 'chains') {
     const q = $('q').value, seen = x => x.chains.reduce((n, c) => n + c.offers.length, 0);
     list.sort((a, b) => closeness(b.it, q) - closeness(a.it, q) || b.chains.length - a.chains.length || seen(b) - seen(a));
   }
-  $('status').textContent = list.length ? T.found(list.length, place()) : T.none(place());
+  $('status').textContent = list.length ? T.found(list.length, place()) + (!S.district && meta.states.find(s => s.slug === S.state).area ? `${T.space}(${T.areaHint})` : '') : T.none(place());
   $('tags').innerHTML = list.slice(0, S.shown).map(({ it, chains }) => {
     const [top, ...rest] = chains, save = gap({ chains });
-    return `<article class="tag"><div><h3><button data-open="${it.id}">${esc(it.label)}</button></h3>${malay(it)}<span class="unit">${esc(it.unit)}</span></div>
+    return `<article class="tag"><div><h3><button data-open="${it.id}">${esc(it.label)}</button></h3>${malay(it)}<span class="unit">${esc(it.unit)}</span>${badge(verdictFor(it.id, top.best.sen))}</div>
       <div class="best"><span><strong>${esc(chainName[top.chain])}</strong><small>${esc(day(top.best.ago))}</small></span><span class="price">${rm(top.best.sen)}</span></div>
       <div class="rest">${rest.slice(0, 3).map(c => `<p><span>${esc(chainName[c.chain])}</span><b>${rm(c.best.sen)}</b></p>`).join('') || `<p>${esc(T.alone)}</p>`}
       ${save ? `<p class="save">${esc(T.less(rm(save), chainName[chains.at(-1).chain]))}</p>` : ''}</div>
@@ -115,10 +127,28 @@ const addButton = id => `<button class="add ${inBasket(id) ? 'plain' : 'solid'}"
 function openItem(id) {
   const it = byId.get(id), chains = chainsFor(data, id, allow), most = Math.max(...chains.map(c => c.best.sen));
   $('detail').innerHTML = `<div class="dhead"><div><h2 id="dname">${esc(it.label)}</h2>${malay(it)}<p>${esc(T.perChain(it.unit, place()))}</p></div><button data-close>${esc(T.close)}</button></div>
-    <div class="dbody">${chains.map(c => `<details class="chain"><summary><span><b>${esc(chainName[c.chain])}</b><small>${esc(`${T.seen(tidy(c.best.store.name), day(c.best.ago))}${T.space}${T.branches(c.offers.length)}`)}</small></span><b>${rm(c.best.sen)}</b><span class="bar"><i style="width:${c.best.sen / most * 100}%"></i></span></summary>
+    <div class="dbody">${trend(id)}${chains.map(c => `<details class="chain"><summary><span><b>${esc(chainName[c.chain])}</b><small>${esc(`${T.seen(tidy(c.best.store.name), day(c.best.ago))}${T.space}${T.branches(c.offers.length)}`)}</small></span><b>${rm(c.best.sen)}</b><span class="bar"><i style="width:${c.best.sen / most * 100}%"></i></span></summary>
       ${c.offers.map(o => `<p class="branch"><span>${esc(tidy(o.store.name))}<small>${esc(tidy(o.store.address))}</small></span><span><b>${rm(o.sen)}</b><small>${esc(day(o.ago))}</small></span></p>`).join('')}</details>`).join('')}
     <div class="actions">${addButton(id)}</div></div>`;
   if (!$('detail').open) $('detail').showModal();
+  if ($('chart')) drawChart($('chart'), points(id), { low: T.lowLine, mid: T.midLine, title: T.history, rm });
+}
+
+// One point per two weeks, oldest first.
+const points = id => past[id][0].map((low, k, all) => {
+  const ago = (all.length - 1 - k) * meta.days;
+  return { low, mid: past[id][1][k], when: T.range(day(ago + meta.days - 1), day(ago)),
+    month: show(dateAgo(ago), { month: 'short' }), year: show(dateAgo(ago), { year: 'numeric' }) };
+});
+
+function trend(id) {
+  const v = judge(past[id]?.[0]);
+  if (!v) return '';
+  const area = stateName(meta.states.find(s => s.slug === S.state).name);
+  return `<section class="trend"><h3>${esc(T.verdict(v.kind, v.months))}</h3><p>${esc(T.usually(rm(v.usual), rm(v.now), area))}</p>
+    <div id="chart"></div>
+    <details><summary>${esc(T.table)}</summary><div class="scroll"><table><thead><tr><th>${esc(T.period)}</th><th>${esc(T.lowLine)}</th><th>${esc(T.midLine)}</th></tr></thead>
+    <tbody>${points(id).filter(p => p.low !== null).reverse().map(p => `<tr><td>${esc(p.when)} ${esc(p.year)}</td><td>${rm(p.low)}</td><td>${rm(p.mid)}</td></tr>`).join('')}</tbody></table></div></details></section>`;
 }
 
 function drawBasket() {
@@ -200,7 +230,7 @@ try {
   });
   byId = new Map(items.map(i => [i.id, i]));
   chainName = Object.fromEntries(meta.chains.map(c => [c.id, c.name]));
-  if (!meta.states.some(s => s.slug === S.state)) S.state = (meta.states.find(s => s.slug === 'selangor') || meta.states[0]).slug;
+  if (!meta.states.some(s => s.slug === S.state)) S.state = (meta.states.find(s => s.area) || meta.states[0]).slug;
   nameThings();
   await loadState();
 } catch (err) { fail(err); }
