@@ -17,20 +17,30 @@ export function ticks(min, max) {
 }
 
 let watch;
+export const closeChart = () => { watch?.disconnect(); watch = null; };
+
 export function drawChart(box, data, { low, mid, title, rm }) {
-  watch?.disconnect();
+  closeChart();
   box.tabIndex = 0;
   box.setAttribute('role', 'group');
   box.setAttribute('aria-label', title);
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  tip.setAttribute('role', 'status');
+  tip.hidden = true;
+  box.replaceChildren(tip);
   let at = null, width = 0;
+  const H = 190, top = 10, bottom = 26, right = 74, left = 66;
+  const knownIdx = data.map((d, i) => d.low === null ? -1 : i).filter(i => i >= 0);
 
   const draw = () => {
-    const H = 190, W = box.clientWidth, top = 10, bottom = 26, right = 74, left = 58;
-    if (!W) return;
+    const W = box.clientWidth;
+    if (W < left + right + 20 || !knownIdx.length) return;
     width = W;
-    const known = data.filter(d => d.low !== null), values = known.flatMap(d => [d.low, d.mid]);
+    const known = knownIdx.map(i => data[i]), values = known.flatMap(d => [d.low, d.mid]);
     const marks = ticks(Math.min(...values), Math.max(...values)), lo = marks[0], hi = marks.at(-1);
-    const x = i => left + (W - left - right) * i / (data.length - 1), y = v => top + (H - top - bottom) * (1 - (v - lo) / (hi - lo));
+    const span = Math.max(1, data.length - 1), plotW = W - left - right;
+    const x = i => left + plotW * i / span, y = v => top + (H - top - bottom) * (1 - (v - lo) / (hi - lo));
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('aria-hidden', 'true');
@@ -46,55 +56,68 @@ export function drawChart(box, data, { low, mid, title, rm }) {
       }
     });
     for (const key of ['mid', 'low']) {
-      let path = '', open = false;
+      let path = '', last = -99;
       data.forEach((d, i) => {
-        if (d[key] === null) { open = false; return; }
-        path += `${open ? 'L' : 'M'}${x(i)} ${y(d[key])}`;
-        const alone = !open && (i === data.length - 1 || data[i + 1][key] === null);
-        if (alone) add(svg, 'circle', { class: `dot-${key}`, cx: x(i), cy: y(d[key]), r: 4 });
-        open = true;
+        if (d[key] === null) return;
+        // Packaged items are often checked monthly, leaving one or two blank stretches between readings.
+        const join = i - last <= 3;
+        path += `${join ? 'L' : 'M'}${x(i)} ${y(d[key])}`;
+        const next = data.slice(i + 1, i + 4).some(p => p[key] !== null);
+        if (!join && !next) add(svg, 'circle', { class: `dot-${key}`, cx: x(i), cy: y(d[key]), r: 4 });
+        last = i;
       });
       add(svg, 'path', { class: key, d: path });
     }
-    // Names sit at the line ends, pushed apart if they would touch.
-    const end = data.length - 1, a = y(data[end].low), b = y(data[end].mid), push = Math.max(0, 16 - (a - b)) / 2;
-    add(svg, 'text', { class: 'name', x: W - right + 10, y: Math.min(a + push, H - bottom) + 4 }, low);
-    add(svg, 'text', { x: W - right + 10, y: b - push + 4 }, mid);
+    // Names sit at the line ends, pushed apart and kept inside the chart if they would touch or clip.
+    const end = knownIdx.at(-1), a = y(data[end].low), b = y(data[end].mid);
+    const minGap = 15, minY = 12, maxY = H - bottom + 4;
+    let yMid = b + 4, yLow = a + 4;
+    if (yLow - yMid < minGap) { const c = (yLow + yMid) / 2; yMid = c - minGap / 2; yLow = c + minGap / 2; }
+    if (yMid < minY) { yMid = minY; yLow = Math.max(yLow, yMid + minGap); }
+    if (yLow > maxY) { yLow = maxY; yMid = Math.min(yMid, yLow - minGap); }
+    add(svg, 'text', { class: 'name', x: W - right + 10, y: yLow }, low);
+    add(svg, 'text', { x: W - right + 10, y: yMid }, mid);
     add(svg, 'circle', { class: 'dot-mid', cx: x(end), cy: b, r: 4 });
     add(svg, 'circle', { class: 'dot-low', cx: x(end), cy: a, r: 5 });
-    box.replaceChildren(svg);
 
-    if (at === null) return;
+    if (at !== null) {
+      const d = data[at];
+      add(svg, 'line', { class: 'hair', x1: x(at), x2: x(at), y1: top, y2: H - bottom });
+      for (const key of ['mid', 'low']) add(svg, 'circle', { class: `dot-${key}`, cx: x(at), cy: y(d[key]), r: 5 });
+    }
+    box.querySelector('svg')?.remove();
+    box.prepend(svg);
+
+    if (at === null) { tip.hidden = true; tip.replaceChildren(); return; }
     const d = data[at];
-    add(svg, 'line', { class: 'hair', x1: x(at), x2: x(at), y1: top, y2: H - bottom });
-    for (const key of ['mid', 'low']) add(svg, 'circle', { class: `dot-${key}`, cx: x(at), cy: y(d[key]), r: 5 });
-    const tip = box.appendChild(document.createElement('div'));
-    tip.className = 'tip';
-    tip.setAttribute('role', 'status');
-    for (const [value, name] of [[rm(d.low), low], [rm(d.mid), mid], ['', `${d.when} ${d.year}`]]) {
+    tip.replaceChildren();
+    for (const [value, name] of [[rm(d.low), low], [rm(d.mid), mid], ['', d.when]]) {
       const line = tip.appendChild(document.createElement('div'));
       if (value) line.appendChild(document.createElement('b')).textContent = value;
       line.append(name);
     }
+    tip.hidden = false;
     const room = x(at) + 12 + tip.offsetWidth <= W;
     tip.style.left = `${room ? x(at) + 12 : Math.max(0, x(at) - 12 - tip.offsetWidth)}px`;
   };
 
-  const known = data.map((d, i) => d.low === null ? -1 : i).filter(i => i >= 0);
   const go = i => { if (i !== at) { at = i; draw(); } };
   box.onpointermove = box.onpointerdown = e => {
-    const want = (e.clientX - box.getBoundingClientRect().left - 58) / (width - 132) * (data.length - 1);
-    go(known.reduce((best, i) => Math.abs(i - want) < Math.abs(best - want) ? i : best));
+    if (width <= left + right || !knownIdx.length) return;
+    const want = (e.clientX - box.getBoundingClientRect().left - left) / (width - left - right) * Math.max(1, data.length - 1);
+    go(knownIdx.reduce((best, i) => Math.abs(i - want) < Math.abs(best - want) ? i : best));
   };
   box.onpointerleave = e => { if (e.pointerType === 'mouse') go(null); };
+  box.onpointercancel = () => go(null);
   box.onblur = () => go(null);
   box.onkeydown = e => {
+    if (e.key === 'Escape' && at !== null) { e.stopPropagation(); go(null); return; }
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (!step) return;
+    if (!step || !knownIdx.length) return;
     e.preventDefault();
-    go(known[at === null ? known.length - 1 : Math.min(known.length - 1, Math.max(0, known.indexOf(at) + step))]);
+    go(knownIdx[at === null ? knownIdx.length - 1 : Math.min(knownIdx.length - 1, Math.max(0, knownIdx.indexOf(at) + step))]);
   };
-  watch = new ResizeObserver(() => { if (box.clientWidth !== width) draw(); });
+  watch = new ResizeObserver(() => { if (!box.isConnected) closeChart(); else if (box.clientWidth !== width) draw(); });
   watch.observe(box);
   draw();
 }

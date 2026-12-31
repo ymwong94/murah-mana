@@ -10,7 +10,7 @@
   {"id": "giant", "name": "Giant", "match": "\\bGIANT\\b"},
   {"id": "nsk", "name": "NSK", "match": "\\bNSK\\b"},
   {"id": "tf-value-mart", "name": "TF Value-Mart", "match": "\\bTF VALUE"},
-  {"id": "hero", "name": "HeroMarket", "match": "^(PASARAYA )?HERO\\b"},
+  {"id": "hero", "name": "HeroMarket", "match": "^(PASARAYA )?HERO( ?MARKET)?\\b"},
   {"id": "cold-storage", "name": "Cold Storage", "match": "^COLD STORAGE\\b"},
   {"id": "the-store", "name": "The Store", "match": "\\bTHE STORE\\b"},
   {"id": "pacific", "name": "Pacific", "match": "\\bPACIFIC\\b"},

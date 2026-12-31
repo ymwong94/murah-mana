@@ -3,7 +3,7 @@
     python etl/build_data.py                    # download, then write site/data
     python etl/build_data.py --source some/dir  # use parquet files already on disk
 """
-import argparse, datetime as dt, json, re, sys, tempfile, urllib.error, urllib.request
+import argparse, datetime as dt, json, re, sys, tempfile, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
@@ -35,8 +35,11 @@ def months(today, back):
 
 def fetch(source, today, back, workdir):
     """Return (item file, premise file, [price files]). A missing month is normal, but not the last two."""
+    remote = bool(re.match(r"https?://", source))
+    base = source.rstrip("/")
+
     def get(name, optional=False):
-        if not source.startswith("http"):
+        if not remote:
             path = Path(source) / name
             if path.exists():
                 return path
@@ -44,14 +47,20 @@ def fetch(source, today, back, workdir):
                 return None
             raise SystemExit(f"Missing {path}")
         path = Path(workdir) / name
-        try:
-            with urllib.request.urlopen(f"{source}/{name}", timeout=120) as r:
-                path.write_bytes(r.read())
-            return path
-        except urllib.error.HTTPError as e:
-            if optional and e.code in (403, 404):
-                return None
-            raise
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(f"{base}/{name}", timeout=120) as r:
+                    path.write_bytes(r.read())
+                return path
+            except urllib.error.HTTPError as e:
+                if optional and e.code in (403, 404):
+                    return None
+                if attempt == 2 or e.code not in (408, 429, 500, 502, 503, 504):
+                    raise
+            except urllib.error.URLError:
+                if attempt == 2:
+                    raise
+            time.sleep(0.5 * (2 ** attempt))
     with ThreadPoolExecutor(4) as pool:
         prices = list(pool.map(lambda m: get(f"pricecatcher_{m}.parquet", True), months(today, back)))
     if not any(prices[-2:]):
@@ -92,7 +101,7 @@ def price_history(db, stores, used):
                    [(p, a) for p, (_, _, _, state, district) in stores.items() for a in areas_of(state, district)])
     rows = db.execute("""
         WITH mid AS (SELECT i, ago, median(price) m FROM past GROUP BY i, ago),
-             now AS (SELECT p, i, ago, arg_max(price, date) price FROM past JOIN mid USING (i, ago)
+             now AS (SELECT p, i, ago, arg_max(price, (date, -price)) price FROM past JOIN mid USING (i, ago)
                      WHERE price BETWEEN m * ? AND m * ? GROUP BY p, i, ago)
         SELECT area, i, ago, min(price), median(price), count(*) FROM now JOIN place USING (p) GROUP BY area, i, ago
     """, [LOW, HIGH]).fetchall()
@@ -107,19 +116,22 @@ def price_history(db, stores, used):
                 continue
             # With far fewer stores checked, the lowest price is higher by chance, so skip that stretch.
             enough = median(n for _, _, n in by.values()) / 2
-            kept = [by.get(k) if k == 0 or (k in by and by[k][2] >= enough) else None for k in range(STRETCHES - 1, -1, -1)]
+            kept = [by.get(k) if k == 0 or (by[0][2] >= enough and k in by and by[k][2] >= enough) else None
+                    for k in range(STRETCHES - 1, -1, -1)]
             out.setdefault(area, {})[str(i)] = [[x and x[0] for x in kept], [x and x[1] for x in kept]]
     return out
 
 
 def build(source, out, today, days=14):
+    if days < 1:
+        raise SystemExit("--days must be at least 1")
     chains = json.loads((ROOT / "etl/chains.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
         item_f, premise_f, price_fs = fetch(source, today, days * STRETCHES + 31, tmp)
         db = duckdb.connect()
         db.execute("CREATE TABLE raw AS SELECT CAST(date AS DATE) date, CAST(premise_code AS BIGINT) p, "
                    "CAST(item_code AS BIGINT) i, CAST(price AS DOUBLE) price "
-                   "FROM read_parquet(?) WHERE price > 0", [[str(f) for f in price_fs]])
+                   "FROM read_parquet(?) WHERE round(price * 100) > 0", [[str(f) for f in price_fs]])
         items = db.execute("SELECT CAST(item_code AS BIGINT), trim(item), trim(unit), trim(item_group), "
                            "trim(item_category) FROM read_parquet(?) WHERE item_code > 0", [str(item_f)]).fetchall()
         premises = db.execute("SELECT CAST(premise_code AS BIGINT), trim(premise), trim(address), trim(premise_type), "
@@ -143,7 +155,7 @@ def build(source, out, today, days=14):
     rows = db.execute("""
         WITH mid AS (SELECT i, median(price) m FROM raw GROUP BY i),
              ok AS (SELECT raw.* FROM raw JOIN mid USING (i) WHERE price BETWEEN m * ? AND m * ?)
-        SELECT p, i, arg_max(price, date), max(date) FROM ok GROUP BY p, i ORDER BY i, p
+        SELECT p, i, arg_max(price, (date, -price)), max(date) FROM ok GROUP BY p, i ORDER BY i, p
     """, [LOW, HIGH]).fetchall()
     dropped = db.execute("SELECT count(*) FROM raw JOIN (SELECT i, median(price) m FROM raw GROUP BY i) USING (i) "
                          "WHERE price NOT BETWEEN m * ? AND m * ?", [LOW, HIGH]).fetchone()[0]

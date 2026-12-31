@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>Murah Mana</title>
-<meta name="claude:search" content="Malaysian supermarket grocery price comparison. Pick a state and district, switch between English, Chinese and Malay, search groceries in any of them, see which chain is cheapest, check whether a price is low for the past year on a chart, and build a basket to find the cheapest store for the whole shop. Styled like yellow shelf price tags. Also called a grocery price checker or PriceCatcher viewer.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Compare grocery prices across Malaysian supermarkets and find the cheapest store.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@400;500;700&display=swap">
@@ -21,7 +20,7 @@
     <div class="controls">
       <label for="state"><span data-t="state">Area or state</span><select id="state"></select></label>
       <label for="district"><span data-t="district">District</span><select id="district"></select></label>
-      <label for="q" class="grow only-prices"><span data-t="search">Search groceries</span><input id="q" type="search" placeholder="chicken, rice, milk 1kg" autocomplete="off"></label>
+      <label for="q" class="grow only-prices"><span data-t="search">Search groceries</span><input id="q" type="search" placeholder="chicken, rice, milk 1L" autocomplete="off"></label>
       <label for="sort" class="only-prices"><span data-t="sort">Sort by</span><select id="sort"><option value="chains" data-t="sortChains">Most compared</option><option value="deal" data-t="sortDeal">Best against usual price</option><option value="gap" data-t="sortGap">Biggest saving</option><option value="name" data-t="sortName">Name</option></select></label>
     </div>
     <details id="chainbox"><summary id="chainsum">Supermarkets</summary><div id="chains"></div></details>
