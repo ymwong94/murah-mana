@@ -1,0 +1,17 @@
+{
+  "name": "Murah Mana",
+  "short_name": "Murah Mana",
+  "description": "Compare grocery prices across Malaysian supermarkets and find the cheapest store.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffd60a",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

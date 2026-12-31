@@ -135,14 +135,15 @@ export function bestPerChain(ranked) {
   return ranked.filter(r => !seen.has(r.store.chain) && seen.add(r.store.chain));
 }
 
-// Cheapest way to cover the basket from two branches.
+// Cheapest way to cover the basket from two branches, with itemized split and same-district tie-break.
 export function bestPair(ranked) {
-  const seen = new Set(), uniq = ranked.filter(r => { const k = r.line.join(','); return !seen.has(k) && seen.add(k); });
+  const seen = new Set();
+  const uniq = ranked.filter(r => { const k = `${r.store.district || ''}|${r.line.join(',')}`; return !seen.has(k) && seen.add(k); });
   let best = null;
   for (let a = 0; a < uniq.length; a++) {
-    const la = uniq[a].line, m = la.length;
+    const la = uniq[a].line, m = la.length, da = uniq[a].store.district;
     for (let b = a + 1; b < uniq.length; b++) {
-      const lb = uniq[b].line;
+      const lb = uniq[b].line, sameDistrict = Boolean(da && da === uniq[b].store.district);
       let total = 0, found = 0, fromA = 0;
       for (let n = 0; n < m; n++) {
         const x = la[n], y = lb[n];
@@ -152,11 +153,79 @@ export function bestPair(ranked) {
         found++;
         if (useA) fromA++;
       }
-      if (fromA && fromA < found && (!best || found > best.found || (found === best.found && total < best.total)))
-        best = { a: uniq[a], b: uniq[b], total, found };
+      if (!fromA || fromA === found) continue;
+      const better = !best || found > best.found || (found === best.found && (total < best.total || (total === best.total && sameDistrict && !best.sameDistrict)));
+      if (better) best = { a: uniq[a], b: uniq[b], total, found, sameDistrict };
     }
   }
-  return best;
+  if (!best) return null;
+  const splitA = [], splitB = [];
+  best.a.line.forEach((x, index) => {
+    const y = best.b.line[index];
+    if (x === null && y === null) return;
+    if (y === null || (x !== null && x <= y)) splitA.push({ index, sen: x });
+    else splitB.push({ index, sen: y });
+  });
+  return { ...best, splitA, splitB };
+}
+
+// Normalized unit price (per kg, 100g, L, 100ml, pc, or bag) when pack size differs from 1 base unit.
+const PACK = /^(?:\+-|±)?\s*(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(kg|g|liters?|litres?|ml|biji|batang|beg)$/i;
+export function unitPrice(sen, pack) {
+  if (!(sen > 0) || !pack) return null;
+  const m = pack.trim().match(PACK);
+  if (!m) return null;
+  const count = m[1] ? Number(m[1]) : 1, qty = Number(m[2]) * count, u = m[3].toLowerCase();
+  if (!(qty > 0)) return null;
+  if (u === 'kg' || u === 'g') {
+    const g = u === 'kg' ? qty * 1000 : qty;
+    if (Math.abs(g - 1000) < 1e-6) return null;
+    return g < 100 ? { sen: Math.round(sen * 100 / g), unit: '100g' } : { sen: Math.round(sen * 1000 / g), unit: 'kg' };
+  }
+  if (u === 'ml' || u.startsWith('l')) {
+    const ml = u === 'ml' ? qty : qty * 1000;
+    if (Math.abs(ml - 1000) < 1e-6) return null;
+    return ml < 100 ? { sen: Math.round(sen * 100 / ml), unit: '100ml' } : { sen: Math.round(sen * 1000 / ml), unit: 'L' };
+  }
+  if (qty <= 1) return null;
+  return { sen: Math.round(sen / qty), unit: u === 'beg' ? 'bag' : 'pc' };
+}
+
+// Compact shareable URL query encoding for area, district, and basket items.
+export function encodeShare({ state, district, basket }) {
+  const p = new URLSearchParams();
+  if (state) p.set('s', state);
+  if (district) p.set('d', district);
+  const items = (basket || []).filter(b => Number.isInteger(b.id) && b.id > 0 && Number.isInteger(b.qty) && b.qty > 0);
+  if (items.length) p.set('b', items.map(b => `${b.id}:${b.qty}`).join(','));
+  const q = p.toString();
+  return q ? `?${q}` : '';
+}
+
+export function decodeShare(query) {
+  const p = new URLSearchParams(query || '');
+  if (!p.has('s') && !p.has('d') && !p.has('b')) return null;
+  const by = new Map();
+  for (const part of (p.get('b') || '').split(',')) {
+    const [id, qty] = part.split(':').map(Number);
+    if (Number.isInteger(id) && id > 0 && Number.isInteger(qty) && qty > 0)
+      by.set(id, (by.get(id) || 0) + qty);
+  }
+  return {
+    state: p.get('s') || '',
+    district: p.get('d') || '',
+    basket: p.has('b') ? [...by].map(([id, qty]) => ({ id, qty })) : null
+  };
+}
+
+export function mapsUrl(name, address, district, state) {
+  const parts = [];
+  const add = s => {
+    const t = (s || '').trim();
+    if (t && !parts.some(p => p.toLowerCase().includes(t.toLowerCase()))) parts.push(t);
+  };
+  add(name); add(address); add(district); add(state); add('Malaysia');
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(', '))}`;
 }
 
 // Is today's lowest price good? lows: the lowest price in each two-week stretch, oldest first, today last.
@@ -171,8 +240,8 @@ export function judge(lows, days = 14) {
 
 export const rm = sen => `RM${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const KEEP = /^(AEON|BIG|NSK|TF|TMG|CKS|CS|ST|KK|HL|CCK|KL|KLCC|KLIA\d*|IOI|WP|USJ|SS\d*|PJ|JB|MITC|UTC|RTC|LRT|MRT|UHT|SST\d*|II|III|IV|BHD|SDN)$/;
-const ACRONYM = /^(WP|KL|KLCC|KLIA\d*|IOI|PJ|JB|USJ)$/i;
+const KEEP = /^(AEON|BIG|NSK|TF|TMG|CKS|CS|ST|KK|HL|CCK|PKT|LYC|KL|KLCC|KLIA\d*|IOI|WP|USJ|SS\d*|PJ|JB|MITC|UTC|RTC|LRT|MRT|UHT|SST\d*|II|III|IV|BHD|SDN)$/;
+const ACRONYM = /^(WP|KL|KLCC|KLIA\d*|IOI|PJ|JB|USJ|PKT|LYC|CCK)$/i;
 export const tidy = s => (s || '').trim().split(/\s+/).filter(Boolean).map(w => {
   if (/^\(M\)$/i.test(w)) return '(M)';
   const core = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');

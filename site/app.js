@@ -1,6 +1,6 @@
 import { CATEGORY, STATE, TEXT, pick, unitText } from './text.js';
 import { closeChart, drawChart } from './chart.js';
-import { closeness, judge, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from './logic.js';
+import { closeness, judge, search, chainsFor, basketStores, bestPerChain, bestPair, unitPrice, encodeShare, decodeShare, mapsUrl, rm, tidy } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -31,9 +31,15 @@ const spanText = (a, b) => {
 };
 const inBasket = id => S.basket.find(b => b.id === id);
 const stateName = name => pick(STATE, name, S.lang) || name;
-const place = () => S.district ? tidy(S.district) : stateName(meta.states.find(s => s.slug === S.state).name);
+const curArea = () => meta.states.find(s => s.slug === S.state);
+const place = () => S.district ? tidy(S.district) : stateName(curArea().name);
 const categoryName = c => pick(CATEGORY, c, S.lang) || (c ? tidy(c) : T.other);
 const malay = it => it.label === it.ms ? '' : `<small class="ms" lang="ms">${esc(it.ms)}</small>`;
+const unitCost = (sen, pack) => { const u = unitPrice(sen, pack); return u ? T.perUnit(rm(u.sen), u.unit) : ''; };
+const mapLink = s => {
+  const info = curArea(), st = info && !info.area ? info.name : '';
+  return `<a class="map" href="${esc(mapsUrl(tidy(s.name), tidy(s.address), tidy(s.district), st))}" target="_blank" rel="noopener" aria-label="${esc(T.mapOf(tidy(s.name)))}">${esc(T.map)}</a>`;
+};
 
 function useLanguage() {
   T = TEXT[S.lang];
@@ -65,7 +71,7 @@ function nameThings() {
 }
 
 function drawDistricts() {
-  const info = meta.states.find(s => s.slug === S.state);
+  const info = curArea();
   if (!info.districts.includes(S.district)) S.district = '';
   $('district').innerHTML = `<option value="">${esc(T.allOf(stateName(info.name)))}</option>` + info.districts.map(d => `<option value="${esc(d)}">${esc(tidy(d))}</option>`).join('');
   $('district').value = S.district;
@@ -128,12 +134,13 @@ const verdictFor = (id, sen) => {
 const badge = v => v && v.kind !== 'usual' ? `<p class="badge ${v.kind}">${esc(T.verdict(v.kind, v.months))}</p>` : '';
 
 function drawPrices() {
-  const cat = $('category').value, q = $('q').value, sort = $('sort').value;
+  const cat = $('category').value, q = $('q').value, sort = $('sort').value, dealsOnly = $('deals').checked;
   const list = search(cat ? items.filter(i => i.category === cat) : items, q)
     .map(it => {
       const chains = chainsFor(data, it.id, allow);
       if (!chains.length) return null;
       const v = verdictFor(it.id, chains[0].best.sen);
+      if (dealsOnly && (!v || (v.kind !== 'lowest' && v.kind !== 'good'))) return null;
       return { it, chains, v, gap: chains.at(-1).best.sen - chains[0].best.sen };
     }).filter(Boolean);
   if (sort === 'deal') list.sort((a, b) => (a.v ? a.v.now / a.v.usual : 9) - (b.v ? b.v.now / b.v.usual : 9));
@@ -142,10 +149,11 @@ function drawPrices() {
     for (const x of list) { x.close = closeness(x.it, q); x.seen = x.chains.reduce((n, c) => n + c.offers.length, 0); }
     list.sort((a, b) => b.close - a.close || b.chains.length - a.chains.length || b.seen - a.seen);
   }
-  $('status').textContent = list.length ? T.found(list.length, place()) + (!S.district && meta.states.find(s => s.slug === S.state).area ? `${T.space}(${T.areaHint})` : '') : T.none(place());
+  const hint = !S.district && curArea().area ? T.areaHint(S.state) : '';
+  $('status').textContent = list.length ? T.found(list.length, place()) + (hint ? `${T.space}(${hint})` : '') : T.none(place());
   $('tags').innerHTML = list.slice(0, S.shown).map(({ it, chains, v, gap }) => {
-    const [top, ...rest] = chains;
-    return `<article class="tag"><div><h3><button data-open="${it.id}">${esc(it.label)}</button></h3>${malay(it)}<span class="unit">${esc(it.unit)}</span>${badge(v)}</div>
+    const [top, ...rest] = chains, uc = unitCost(top.best.sen, it.pack);
+    return `<article class="tag"><div><h3><button data-open="${it.id}">${esc(it.label)}</button></h3>${malay(it)}<span class="unit">${esc(it.unit)}${uc ? ` · ${esc(uc)}` : ''}</span>${badge(v)}</div>
       <div class="best"><span><strong>${esc(chainName[top.chain])}</strong><small>${esc(day(top.best.ago))}</small></span><span class="price">${rm(top.best.sen)}</span></div>
       <div class="rest">${rest.slice(0, 3).map(c => `<p><span>${esc(chainName[c.chain])}</span><b>${rm(c.best.sen)}</b></p>`).join('') || `<p>${esc(T.alone)}</p>`}
       ${gap ? `<p class="save">${esc(T.less(rm(gap), chainName[chains.at(-1).chain]))}</p>` : ''}</div>
@@ -161,8 +169,11 @@ function openItem(id) {
   if (!it || !chains.length) return;
   const most = Math.max(1, ...chains.map(c => c.best.sen));
   $('detail').innerHTML = `<div class="dhead"><div><h2 id="dname">${esc(it.label)}</h2>${malay(it)}<p>${esc(T.perChain(it.unit, place()))}</p></div><button data-close>${esc(T.close)}</button></div>
-    <div class="dbody">${trend(id, chains[0].best.sen)}${chains.map(c => `<details class="chain"><summary><span><b>${esc(chainName[c.chain])}</b><small>${esc(`${T.seen(tidy(c.best.store.name), day(c.best.ago))}${T.space}${T.branches(c.offers.length)}`)}</small></span><b>${rm(c.best.sen)}</b><span class="bar"><i style="width:${c.best.sen / most * 100}%"></i></span></summary>
-      ${c.offers.map(o => `<p class="branch"><span>${esc(tidy(o.store.name))}<small>${esc(tidy(o.store.address))}</small></span><span><b>${rm(o.sen)}</b><small>${esc(day(o.ago))}</small></span></p>`).join('')}</details>`).join('')}
+    <div class="dbody">${trend(id, chains[0].best.sen)}${chains.map(c => {
+      const uc = unitCost(c.best.sen, it.pack);
+      return `<details class="chain"><summary><span><b>${esc(chainName[c.chain])}</b><small>${esc(`${T.seen(tidy(c.best.store.name), day(c.best.ago))}${T.space}${T.branches(c.offers.length)}`)}</small></span><b>${rm(c.best.sen)}${uc ? `<small>${esc(uc)}</small>` : ''}</b><span class="bar"><i style="width:${c.best.sen / most * 100}%"></i></span></summary>
+      ${c.offers.map(o => `<p class="branch"><span>${esc(tidy(o.store.name))}<small>${o.store.address ? `${esc(tidy(o.store.address))} · ` : ''}${mapLink(o.store)}</small></span><span><b>${rm(o.sen)}</b><small>${esc(day(o.ago))}</small></span></p>`).join('')}</details>`;
+    }).join('')}
     <div class="actions">${addButton(id)}</div></div>`;
   if (!$('detail').open) $('detail').showModal();
   if ($('chart')) drawChart($('chart'), points(id), { low: T.lowLine, mid: T.midLine, title: T.history, rm });
@@ -179,7 +190,7 @@ function trend(id, topSen) {
   const areaV = judge(past[id]?.[0], meta?.days);
   if (!areaV) return '';
   const shownV = verdictFor(id, topSen);
-  const area = stateName(meta.states.find(s => s.slug === S.state).name);
+  const area = stateName(curArea().name);
   return `<section class="trend"><h3>${esc(shownV ? T.verdict(shownV.kind, shownV.months) : T.history)}</h3><p>${esc(T.usually(rm(areaV.usual), rm(areaV.now), area))}</p>
     <div id="chart"></div>
     <details><summary>${esc(T.table)}</summary><div class="scroll"><table><thead><tr><th>${esc(T.period)}</th><th>${esc(T.lowLine)}</th><th>${esc(T.midLine)}</th></tr></thead>
@@ -197,7 +208,8 @@ function drawBasket() {
   const named = it => labelCounts.get(it.label) > 1 ? `${it.label} (${it.unit})` : it.label;
   const n = lines.length, ranked = basketStores(data, lines, allow), chains = bestPerChain(ranked), pair = bestPair(ranked), top = chains[0];
   const where = s => tidy(s.name) + (s.district ? `, ${tidy(s.district)}` : '');
-  const helps = pair && top && (pair.found > top.found || top.total - pair.total >= 50);
+  const minSave = top ? Math.min(300, Math.max(100, Math.round(top.total * 0.05))) : 0;
+  const helps = pair && top && (pair.found > top.found || top.total - pair.total >= minSave);
   const full = chains.filter(c => c.found === n), part = chains.filter(c => c.found < n);
   // A shorter list always looks cheaper, so show what the same items cost at the top store.
   const row = c => {
@@ -211,16 +223,37 @@ function drawBasket() {
       <span class="qty"><button data-less="${b.id}" aria-label="${esc(T.oneLess(itemLabel))}">−</button><output>${b.qty}</output><button data-plus="${b.id}" aria-label="${esc(T.oneMore(itemLabel))}">+</button></span></div>`;
   };
   const verdict = () => top.found < n ? T.partial(top.found, n) : full.length === 1 ? T.only(n) : full.filter(c => c.total === top.total).length > 1 ? T.tied(n) : T.cheapest(n);
+  const stopList = (stop, picks) => {
+    const sub = picks.reduce((t, p) => t + p.sen, 0);
+    return `<div class="stop"><h4>${esc(T.buyAt(where(stop.store), rm(sub)))} · ${mapLink(stop.store)}</h4><ul>${picks.map(p => {
+      const b = lines[p.index], it = byId.get(b.id);
+      return `<li><span>${esc(named(it))}${b.qty > 1 ? ` × ${b.qty}` : ''}</span><b>${rm(p.sen)}</b></li>`;
+    }).join('')}</ul></div>`;
+  };
   const two = () => { const wider = pair.found > top.found;
     return `<div class="two"><h3>${esc(wider ? T.twoCover(pair.found, n, rm(pair.total)) : T.twoSave(rm(top.total - pair.total)))}</h3>
-      <p>${esc([T.twoHow(where(pair.a.store), where(pair.b.store)), wider ? '' : T.total(rm(pair.total)), S.district ? '' : T.near].filter(Boolean).join(T.space))}</p></div>`; };
+      <p>${esc([T.twoHow(where(pair.a.store), where(pair.b.store)), wider ? '' : T.total(rm(pair.total)), S.district || pair.sameDistrict ? '' : T.near].filter(Boolean).join(T.space))}</p>
+      <div class="split">${stopList(pair.a, pair.splitA)}${stopList(pair.b, pair.splitB)}</div></div>`; };
   $('view-basket').innerHTML = `<div class="cols"><div><h2>${esc(T.yours)}</h2>${lines.map(line).join('')}
-    <div class="actions"><button class="plain" data-clear>${esc(T.clear)}</button></div></div>
-    <div>${top ? `<div class="win"><h2>${esc(chainName[top.store.chain])}</h2><p class="price">${rm(top.total)}</p><p>${esc(where(top.store))}</p><p>${esc(verdict())}</p></div>
+    <div class="actions"><button class="solid" data-share>${esc(T.share)}</button><button class="plain" data-clear>${esc(T.clear)}</button><span id="shared" role="status" class="note"></span></div></div>
+    <div>${top ? `<div class="win"><h2>${esc(chainName[top.store.chain])}</h2><p class="price">${rm(top.total)}</p><p>${esc(where(top.store))} · ${mapLink(top.store)}</p><p>${esc(verdict())}</p></div>
       ${helps ? two() : ''}
       ${full.length ? `<h3>${esc(T.full)}</h3>${full.map(row).join('')}` : ''}
       ${part.length ? `<h3 class="gap">${esc(T.part)}</h3>${part.map(row).join('')}` : ''}`
     : `<p>${esc(T.nowhere(place()))}</p>`}</div></div>`;
+}
+
+async function shareBasket() {
+  const lines = S.basket.filter(b => byId.has(b.id));
+  const url = `${location.origin}${location.pathname}${encodeShare({ state: S.state, district: S.district, basket: lines })}#basket`;
+  const note = $('shared');
+  try {
+    if (navigator.share) { await navigator.share({ title: T.shareTitle, url }); return; }
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(url); if (note) note.textContent = T.copied; return; }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+  }
+  prompt(T.share, url);
 }
 
 function change(id, by) {
@@ -230,7 +263,7 @@ function change(id, by) {
   save(); draw();
 }
 
-const ACTIONS = ['lang', 'open', 'close', 'add', 'plus', 'less', 'clear'];
+const ACTIONS = ['lang', 'open', 'close', 'add', 'plus', 'less', 'clear', 'share'];
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) { if (e.target === $('detail')) $('detail').close(); return; }
@@ -247,6 +280,7 @@ document.addEventListener('click', e => {
       if (mBtn) { mBtn.className = `add ${inBasket(id) ? 'plain' : 'solid'}`; mBtn.textContent = inBasket(id) ? T.remove : T.add; }
     }
   } else if (was === 'plus' || was === 'less') change(id, was === 'plus' ? 1 : -1);
+  else if (was === 'share') shareBasket();
   else if (was === 'clear') { S.basket = []; save(); draw(); }
   else if (b.id === 'more') { S.shown += PAGE; draw(); }
   // The list was redrawn, so put keyboard focus back where it was (or on a sensible neighbour if removed).
@@ -261,6 +295,7 @@ $('district').addEventListener('change', e => { S.district = e.target.value; S.s
 $('chains').addEventListener('change', e => { e.target.checked ? S.off.delete(e.target.value) : S.off.add(e.target.value);
   save(); const id = e.target.id; drawChains(); draw(); $(id)?.focus(); });
 for (const id of ['q', 'sort', 'category']) $(id).addEventListener('input', () => { S.shown = PAGE; draw(); });
+$('deals').addEventListener('change', () => { S.shown = PAGE; draw(); });
 addEventListener('hashchange', () => { draw(); scrollTo(0, 0); });
 
 function renderError() {
@@ -277,6 +312,8 @@ function fail(err) {
   renderError();
 }
 
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+
 useLanguage();
 try {
   let rows, names;
@@ -287,8 +324,16 @@ try {
     return { id, ms: tidy(name), names: n, pack, category: c, groups, text: [name, ...(n || []), pack, unitText(pack, 'en'), unitText(pack, 'zh'), ...groups].join(' ') };
   });
   byId = new Map(items.map(i => [i.id, i]));
+  const shared = decodeShare(location.search);
+  if (shared) {
+    if (shared.state && meta.states.some(s => s.slug === shared.state)) { S.state = shared.state; S.district = shared.district || ''; }
+    if (shared.basket?.length) S.basket = shared.basket;
+    const hash = location.hash || (shared.basket?.length ? '#basket' : '');
+    history.replaceState(null, '', location.pathname + hash);
+    if (hash && location.hash !== hash) location.hash = hash;
+  }
   const kept = S.basket.filter(b => byId.has(b.id));
-  if (kept.length !== S.basket.length) { S.basket = kept; save(); }
+  if (kept.length !== S.basket.length || shared) { S.basket = kept; save(); }
   chainName = Object.fromEntries(meta.chains.map(c => [c.id, c.name]));
   if (!meta.states.some(s => s.slug === S.state)) S.state = (meta.states.find(s => s.area) || meta.states[0]).slug;
   nameThings();

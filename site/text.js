@@ -3,12 +3,14 @@ const s = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export const TEXT = {
   en: {
-    locale: 'en-GB', areaHint: 'KL, Putrajaya, nearby Selangor', sortDeal: 'Best against usual price',
+    locale: 'en-GB', areaHint: slug => ({ 'klang-valley': 'KL, Putrajaya, nearby Selangor', 'greater-penang': 'Penang, Kulim, Sungai Petani' })[slug] || '', sortDeal: 'Best against usual price',
     verdict: (k, m) => ({ lowest: `Lowest in ${m} months`, good: 'Below usual price', high: 'Above usual price', usual: 'About the usual price' })[k],
     usually: (u, now, p) => `Lowest price in ${p} is ${now}. It is usually ${u}.`, history: 'Price over time', lowLine: 'Lowest', midLine: 'Typical', period: 'Two weeks', table: 'Show as table', range: (a, b) => `${a} to ${b}`,
     space: ' ', title: 'Murah Mana: compare supermarket prices', lead: 'Find which supermarket sells it cheapest.',
     prices: 'Prices', basket: 'Basket', state: 'Area or state', district: 'District', search: 'Search groceries', hint: 'chicken, rice, milk 1L',
-    sort: 'Sort by', sortChains: 'Most compared', sortGap: 'Biggest saving', sortName: 'Name', category: 'Category', allCategories: 'All categories', other: 'Other',
+    sort: 'Sort by', sortChains: 'Most compared', sortGap: 'Biggest saving', sortName: 'Name', category: 'Category', allCategories: 'All categories', other: 'Other', dealsOnly: 'Deals only',
+    perUnit: (m, u) => `${m}/${{ kg: 'kg', '100g': '100 g', L: 'L', '100ml': '100 ml', pc: 'pc', bag: 'bag' }[u]}`,
+    map: 'Map', mapOf: b => `Open ${b} on Google Maps`, share: 'Share basket', copied: 'Link copied', shareTitle: 'My Murah Mana basket', buyAt: (st, m) => `${st} (${m})`,
     more: 'Show more', loading: 'Loading prices…', close: 'Close', add: 'Add to basket', remove: 'In basket, remove', language: 'Language',
     allOf: p => `All of ${p}`, comparing: (on, all) => on === all ? `Comparing ${s(on, 'supermarket chain')} here` : `Comparing ${on} of ${s(all, 'supermarket chain')}`,
     found: (n, p) => `${s(n, 'item')} with prices in ${p}`, none: p => `Nothing found in ${p}. Try another word, district or category, or turn more supermarkets on.`,
@@ -29,12 +31,14 @@ export const TEXT = {
     failed: 'These prices did not load. Check your connection and reload the page.', noData: 'There is no price data here yet. Run "python etl/build_data.py" to fetch it.'
   },
   zh: {
-    locale: 'zh-CN', areaHint: '吉隆坡、布城及附近雪州地区', sortDeal: '比平时最划算',
+    locale: 'zh-CN', areaHint: slug => ({ 'klang-valley': '吉隆坡、布城及附近雪州地区', 'greater-penang': '槟城、居林及双溪大年' })[slug] || '', sortDeal: '比平时最划算',
     verdict: (k, m) => ({ lowest: `${m} 个月来最低价`, good: '低于平时价格', high: '高于平时价格', usual: '与平时价格相近' })[k],
     usually: (u, now, p) => `${p}目前最低价是 ${now}，平时最低价约 ${u}。`, history: '价格走势', lowLine: '最低价', midLine: '一般价格', period: '两周期间', table: '以表格显示', range: (a, b) => `${a}至${b}`,
     space: '', title: 'Murah Mana：比较超市价格', lead: '看看哪家超市卖得最便宜。',
     prices: '价格', basket: '购物篮', state: '地区或州属', district: '县区', search: '搜索商品', hint: '鸡蛋、米、牛奶 1L',
-    sort: '排序', sortChains: '最多超市可比较', sortGap: '价差最大', sortName: '名称', category: '类别', allCategories: '全部类别', other: '其他',
+    sort: '排序', sortChains: '最多超市可比较', sortGap: '价差最大', sortName: '名称', category: '类别', allCategories: '全部类别', other: '其他', dealsOnly: '仅看低价优惠',
+    perUnit: (m, u) => `${m}/${{ kg: '公斤', '100g': '100克', L: '升', '100ml': '100毫升', pc: '粒', bag: '包' }[u]}`,
+    map: '地图', mapOf: b => `在 Google 地图中打开 ${b}`, share: '分享购物篮', copied: '已复制链接', shareTitle: '我的 Murah Mana 购物篮', buyAt: (st, m) => `${st}（${m}）`,
     more: '显示更多', loading: '正在加载价格…', close: '关闭', add: '加入购物篮', remove: '已加入，点击移除', language: '语言',
     allOf: p => `${p}全部地区`, comparing: (on, all) => on === all ? `正在比较这里的 ${on} 家连锁超市` : `正在比较 ${all} 家连锁超市中的 ${on} 家`,
     found: (n, p) => `${p}有 ${n} 种商品有价格`, none: p => `在${p}找不到商品。请换个关键词、县区或类别，或选择更多超市。`,
@@ -55,12 +59,14 @@ export const TEXT = {
     failed: '价格加载失败。请检查网络连接，然后重新加载页面。', noData: '这里还没有价格数据。请运行 "python etl/build_data.py" 获取。'
   },
   ms: {
-    locale: 'ms-MY', areaHint: 'KL, Putrajaya, Selangor berdekatan', sortDeal: 'Paling berbaloi berbanding biasa',
+    locale: 'ms-MY', areaHint: slug => ({ 'klang-valley': 'KL, Putrajaya, Selangor berdekatan', 'greater-penang': 'Pulau Pinang, Kulim, Sungai Petani' })[slug] || '', sortDeal: 'Paling berbaloi berbanding biasa',
     verdict: (k, m) => ({ lowest: `Terendah dalam ${m} bulan`, good: 'Bawah harga biasa', high: 'Atas harga biasa', usual: 'Hampir sama dengan harga biasa' })[k],
     usually: (u, now, p) => `Harga terendah di ${p} ialah ${now}. Biasanya ${u}.`, history: 'Harga dari semasa ke semasa', lowLine: 'Terendah', midLine: 'Lazim', period: 'Dua minggu', table: 'Tunjuk sebagai jadual', range: (a, b) => `${a} hingga ${b}`,
     space: ' ', title: 'Murah Mana: banding harga pasar raya', lead: 'Cari pasar raya yang jual paling murah.',
     prices: 'Harga', basket: 'Bakul', state: 'Kawasan atau negeri', district: 'Daerah', search: 'Cari barangan', hint: 'ayam, beras, susu 1L',
-    sort: 'Susun ikut', sortChains: 'Paling banyak dibanding', sortGap: 'Jimat paling banyak', sortName: 'Nama', category: 'Kategori', allCategories: 'Semua kategori', other: 'Lain-lain',
+    sort: 'Susun ikut', sortChains: 'Paling banyak dibanding', sortGap: 'Jimat paling banyak', sortName: 'Nama', category: 'Kategori', allCategories: 'Semua kategori', other: 'Lain-lain', dealsOnly: 'Harga berbaloi sahaja',
+    perUnit: (m, u) => `${m}/${{ kg: 'kg', '100g': '100 g', L: 'L', '100ml': '100 ml', pc: 'biji', bag: 'beg' }[u]}`,
+    map: 'Peta', mapOf: b => `Buka ${b} di Google Maps`, share: 'Kongsi bakul', copied: 'Pautan disalin', shareTitle: 'Bakul Murah Mana saya', buyAt: (st, m) => `${st} (${m})`,
     more: 'Tunjuk lagi', loading: 'Memuatkan harga…', close: 'Tutup', add: 'Tambah ke bakul', remove: 'Dalam bakul, buang', language: 'Bahasa',
     allOf: p => `Seluruh ${p}`, comparing: (on, all) => on === all ? `Membandingkan ${on} rangkaian pasar raya di sini` : `Membandingkan ${on} daripada ${all} rangkaian pasar raya`,
     found: (n, p) => `${n} barangan ada harga di ${p}`, none: p => `Tiada hasil di ${p}. Cuba perkataan, daerah atau kategori lain, atau pilih lebih banyak pasar raya.`,
@@ -98,6 +104,7 @@ export const CATEGORY = {
 // KPDN state, and our own areas: [English, Chinese, Malay if it differs]
 export const STATE = {
   'Klang Valley': ['Klang Valley', '巴生谷', 'Lembah Klang'],
+  'Greater Penang': ['Greater Penang', '大槟城', 'Pulau Pinang Raya'],
   'Johor': ['Johor', '柔佛'], 'Kedah': ['Kedah', '吉打'], 'Kelantan': ['Kelantan', '吉兰丹'], 'Melaka': ['Melaka', '马六甲'], 'Negeri Sembilan': ['Negeri Sembilan', '森美兰'],
   'Pahang': ['Pahang', '彭亨'], 'Perak': ['Perak', '霹雳'], 'Perlis': ['Perlis', '玻璃市'], 'Pulau Pinang': ['Penang', '槟城'], 'Sabah': ['Sabah', '沙巴'], 'Sarawak': ['Sarawak', '砂拉越'],
   'Selangor': ['Selangor', '雪兰莪'], 'Terengganu': ['Terengganu', '登嘉楼'], 'W.P. Kuala Lumpur': ['Kuala Lumpur', '吉隆坡'], 'W.P. Labuan': ['Labuan', '纳闽'], 'W.P. Putrajaya': ['Putrajaya', '布城']
