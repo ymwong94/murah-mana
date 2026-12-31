@@ -19,7 +19,14 @@ jobs:
         with: { node-version: 22 }
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q && npm test
-      - run: python etl/build_data.py
+      - id: month
+        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: .cache/pricecatcher
+          key: pricecatcher-${{ steps.month.outputs.m }}
+          restore-keys: pricecatcher-
+      - run: python etl/build_data.py --cache-dir .cache/pricecatcher
       - uses: actions/upload-pages-artifact@v5
         with: { path: site }
   publish:

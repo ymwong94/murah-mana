@@ -55,7 +55,11 @@ def test_chains_and_states(built):
     ("PASARAYA ECONSAVE BALAKONG", "econsave"), ("JAYA GROCER EMPIRE", "jaya-grocer"), ("KEDAI JAYA", None),
     ("COLD STORAGE ( KLCC )", "cold-storage"), ("NUR COLD STORAGE", None), ("99SPEEDMART JLN PERNIAGAAN", "speedmart"),
     ("TUNAS MANJA RAUB", "tmg"), ("HEROMARKET PUCHONG", "hero"), ("HERO MARKET SHAH ALAM", "hero"),
-    ("SUPER BILLION MART", None)])
+    ("EMART TABUAN JAYA", "emart"), ("PASARAYA PKT PASIR TUMBOH", "pkt"), ("BS FRESHMART RAUB", "bs-freshmart"),
+    ("BS SUPERMART SDN BHD", "bs-supermart"), ("PASARAYA C-MART ALOR SETAR", "c-mart"), ("MERCATO TRX", "mercato"),
+    ("H&L SIBURAN", "hl"), ("ST.ROSYAM MART JAKEL SQUARE", "st-rosyam"), ("SABASUN WAKAF TEMBESU", "sabasun"),
+    ("FAMILY STORE RASAH JAYA", "family-store"), ("PASARAYA E FAMILY STORE ENTERPRISE", None),
+    ("GMART TUARAN", "g-mart"), ("WORLDCOME GMART SDN BHD", None), ("SUPER BILLION MART", None)])
 def test_chain_names(name, want):
     chains = json.loads((ROOT / "etl/chains.json").read_text())
     assert build_data.match_chain(name, "Hypermarket", chains) == want
@@ -66,10 +70,13 @@ def test_damaged_signs_are_repaired():
     assert build_data.clean("IKAN (b\t$ 4 EKOR)") == "IKAN (\u2264 4 EKOR)"
 
 
-def test_klang_valley_joins_kl_putrajaya_and_nearby_selangor():
+def test_shopping_areas_join_cross_border_districts():
     assert build_data.areas_of("W.P. Kuala Lumpur", "Cheras") == ["W.P. Kuala Lumpur", "Klang Valley"]
     assert build_data.areas_of("Selangor", "Petaling") == ["Selangor", "Klang Valley"]
     assert build_data.areas_of("Selangor", "Sabak Bernam") == ["Selangor"]
+    assert build_data.areas_of("Pulau Pinang", "Timur Laut") == ["Pulau Pinang", "Greater Penang"]
+    assert build_data.areas_of("Kedah", "Kulim") == ["Kedah", "Greater Penang"]
+    assert build_data.areas_of("Kedah", "Kota Setar") == ["Kedah"]
     assert build_data.areas_of("Johor", "Muar") == ["Johor"]
 
 
@@ -107,6 +114,29 @@ def test_same_day_duplicate_picks_lowest_and_sparse_today_drops_past(tmp_path):
     p3 = {sel["stores"][i][0]: sen for i, sen, _ in sel["prices"]["3"]}
     assert p3[10] == 1150 and hist["3"][0][-1] == 1150
     assert hist["4"][0][:-1] == [None] * (build_data.STRETCHES - 1) and hist["4"][0][-1] == 450
+
+
+def test_fetch_caches_only_older_months_and_prunes_stale(tmp_path, monkeypatch):
+    import io
+    calls = []
+    files = {"pricecatcher_2026-10.parquet": b"oct", "pricecatcher_2026-11.parquet": b"nov",
+             "pricecatcher_2026-12.parquet": b"dec", "lookup_item.parquet": b"i", "lookup_premise.parquet": b"p"}
+
+    def fake_urlopen(url, timeout=120):
+        name = url.rsplit("/", 1)[-1]
+        calls.append(name)
+        return io.BytesIO(files[name])
+
+    monkeypatch.setattr(build_data.urllib.request, "urlopen", fake_urlopen)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "pricecatcher_2020-01.parquet").write_bytes(b"stale")
+    build_data.fetch("https://example.invalid/pricecatcher", dt.date(2026, 12, 4), 60, tmp_path / "w1", cache_dir=cache)
+    assert sorted(p.name for p in cache.iterdir()) == ["pricecatcher_2026-10.parquet"]
+    calls.clear()
+    build_data.fetch("https://example.invalid/pricecatcher", dt.date(2026, 12, 4), 60, tmp_path / "w2", cache_dir=cache)
+    assert "pricecatcher_2026-10.parquet" not in calls
+    assert {"pricecatcher_2026-11.parquet", "pricecatcher_2026-12.parquet", "lookup_item.parquet", "lookup_premise.parquet"} == set(calls)
 
 
 def test_invalid_days_rejected(tmp_path):

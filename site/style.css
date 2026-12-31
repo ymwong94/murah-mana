@@ -23,7 +23,11 @@ main select{border-color:var(--line)}
 #chains{display:flex;flex-wrap:wrap;gap:4px 20px}
 #chains label{display:flex;align-items:center;gap:8px;min-height:44px;font-size:16px;font-weight:500}
 input[type=checkbox]{width:20px;height:20px;accent-color:var(--on)}
-.cat{display:block;max-width:360px;margin-bottom:16px}
+.filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px 16px;margin-bottom:16px}
+.cat{display:block;flex:1 1 220px;max-width:360px}
+.deal-toggle{display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 14px;font-size:15px;border:2px solid var(--line);border-radius:6px;background:var(--card);cursor:pointer}
+.deal-toggle:has(input:checked){border-color:var(--red);color:var(--red)}
+.deal-toggle input{accent-color:var(--red)}
 button{font:700 16px Barlow,"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;min-height:44px;cursor:pointer;color:inherit;border-radius:6px}
 .plain{background:none;border:2px solid var(--ink);padding:0 18px}
 .solid{background:var(--ink);color:var(--bg);border:0;padding:0 18px}
@@ -49,11 +53,12 @@ dialog::backdrop{background:#000a}
 .chain summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 0;list-style:none}
 .chain summary::-webkit-details-marker{display:none}
 .chain summary small{font-weight:400;color:var(--soft);display:block;font-size:14px}
-.chain summary>b{font-size:20px}
+.chain summary>b{font-size:20px;text-align:right}
 .bar{grid-column:1/-1;height:8px;background:var(--sink);border-radius:4px}.bar i{display:block;height:100%;background:var(--soft);border-radius:4px}
 .chain:first-of-type .bar i{background:var(--tag)}
 .branch{display:flex;justify-content:space-between;gap:16px;margin:0;padding:8px 0;max-width:none}
 .branch small{display:block;color:var(--soft);font-size:14px}
+.map{color:inherit;font-weight:700;font-size:14px;white-space:nowrap}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:32px;margin-top:8px}
 .line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
 .line small{color:var(--soft);display:block;font-size:14px}
@@ -61,11 +66,17 @@ dialog::backdrop{background:#000a}
 .win{background:var(--tag);color:var(--on);border-radius:6px;padding:20px;margin-bottom:16px}
 .win .price{font-size:60px;margin:8px 0}.win p{margin:0}
 .two{border:2px solid var(--ink);border-radius:6px;padding:16px 20px;margin-bottom:16px}.two p{margin:4px 0 0}
+.split{display:grid;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.stop h4{margin:0 0 4px;font-size:15px}
+.stop ul{list-style:none;margin:0;padding:0;font-size:14px}
+.stop li{display:flex;justify-content:space-between;gap:12px;padding:2px 0;color:var(--soft)}
+.stop li b{color:var(--ink);white-space:nowrap}
 .row{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:10px 0;max-width:none;margin:0}
 .row small{display:block;color:var(--soft);font-size:14px}.row b,.rest b,.price,.branch>:last-child{flex:none;white-space:nowrap}
 h3.gap{margin-top:24px}.row b{text-align:right}.row b small{font-weight:400}.row small.short{color:var(--red)}
 .empty{padding:40px 0;max-width:46ch}.empty h2{margin-bottom:8px}
-.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px}
+.note{color:var(--soft);font-size:14px;font-weight:500}
 footer{background:var(--sink);font-size:15px}footer a{color:inherit}
 .right{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px}
 #langs{display:flex;border:2px solid var(--on);border-radius:6px;overflow:hidden}

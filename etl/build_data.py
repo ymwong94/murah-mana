@@ -20,8 +20,12 @@ LOW, HIGH = 0.4, 2.5
 # Price history: this many stretches of `days` days, newest last. 27 x 14 days is a year.
 STRETCHES = 27
 # Areas people shop across, made from several states. None means the whole state.
-AREAS = {"Klang Valley": {"W.P. Kuala Lumpur": None, "W.P. Putrajaya": None,
-                          "Selangor": {"Petaling", "Petaling Jaya", "Klang", "Gombak", "Hulu Langat", "Sepang"}}}
+# Listed in display order; the first area is the default for new visitors.
+AREAS = {
+    "Klang Valley": {"W.P. Kuala Lumpur": None, "W.P. Putrajaya": None,
+                     "Selangor": {"Petaling", "Petaling Jaya", "Klang", "Gombak", "Hulu Langat", "Sepang"}},
+    "Greater Penang": {"Pulau Pinang": None, "Kedah": {"Kulim", "Kuala Muda"}},
+}
 
 
 def months(today, back):
@@ -33,12 +37,19 @@ def months(today, back):
     return out
 
 
-def fetch(source, today, back, workdir):
+def fetch(source, today, back, workdir, cache_dir=None):
     """Return (item file, premise file, [price files]). A missing month is normal, but not the last two."""
     remote = bool(re.match(r"https?://", source))
     base = source.rstrip("/")
+    if remote:
+        Path(workdir).mkdir(parents=True, exist_ok=True)
+    cache = Path(cache_dir) if remote and cache_dir else None
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+    all_months = months(today, back)
+    recent = set(all_months[-2:])
 
-    def get(name, optional=False):
+    def get(name, optional=False, cacheable=False):
         if not remote:
             path = Path(source) / name
             if path.exists():
@@ -46,11 +57,21 @@ def fetch(source, today, back, workdir):
             if optional:
                 return None
             raise SystemExit(f"Missing {path}")
+        if cache and cacheable:
+            cached = cache / name
+            if cached.exists() and cached.stat().st_size > 0:
+                return cached
         path = Path(workdir) / name
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(f"{base}/{name}", timeout=120) as r:
-                    path.write_bytes(r.read())
+                    data = r.read()
+                if cache and cacheable:
+                    tmp = cache / f".{name}.tmp"
+                    tmp.write_bytes(data)
+                    tmp.replace(cache / name)
+                    return cache / name
+                path.write_bytes(data)
                 return path
             except urllib.error.HTTPError as e:
                 if optional and e.code in (403, 404):
@@ -62,7 +83,12 @@ def fetch(source, today, back, workdir):
                     raise
             time.sleep(0.5 * (2 ** attempt))
     with ThreadPoolExecutor(4) as pool:
-        prices = list(pool.map(lambda m: get(f"pricecatcher_{m}.parquet", True), months(today, back)))
+        prices = list(pool.map(lambda m: get(f"pricecatcher_{m}.parquet", True, cacheable=m not in recent), all_months))
+    if cache:
+        keep = {f"pricecatcher_{m}.parquet" for m in all_months if m not in recent}
+        for old in cache.glob("pricecatcher_*.parquet"):
+            if old.name not in keep:
+                old.unlink(missing_ok=True)
     if not any(prices[-2:]):
         raise SystemExit("No price file for this month or last month")
     return get("lookup_item.parquet"), get("lookup_premise.parquet"), [p for p in prices if p]
@@ -122,12 +148,12 @@ def price_history(db, stores, used):
     return out
 
 
-def build(source, out, today, days=14):
+def build(source, out, today, days=14, cache_dir=None):
     if days < 1:
         raise SystemExit("--days must be at least 1")
     chains = json.loads((ROOT / "etl/chains.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
-        item_f, premise_f, price_fs = fetch(source, today, days * STRETCHES + 31, tmp)
+        item_f, premise_f, price_fs = fetch(source, today, days * STRETCHES + 31, tmp, cache_dir=cache_dir)
         db = duckdb.connect()
         db.execute("CREATE TABLE raw AS SELECT CAST(date AS DATE) date, CAST(premise_code AS BIGINT) p, "
                    "CAST(item_code AS BIGINT) i, CAST(price AS DOUBLE) price "
@@ -188,8 +214,9 @@ def build(source, out, today, days=14):
     def write(name, value):
         (out / name).write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
+    area_order = {name: idx for idx, name in enumerate(AREAS)}
     index = []
-    for state in sorted(states, key=lambda n: (n not in AREAS, n)):
+    for state in sorted(states, key=lambda n: (0, area_order[n]) if n in area_order else (1, n)):
         s = states[state]
         s.pop("_at")
         write(f"state-{slug(state)}.json", s)
@@ -215,12 +242,13 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--source", default=BASE)
     a.add_argument("--out", default=str(ROOT / "site/data"))
+    a.add_argument("--cache-dir", default=None, help="cache historical monthly parquet files in this folder")
     a.add_argument("--days", type=int, default=14, help="how old a price may be")
     a.add_argument("--today", type=dt.date.fromisoformat,
                    default=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date())
     a.add_argument("--show-unmatched", action="store_true", help="list shops that belong to no known chain")
     o = a.parse_args()
-    r = build(o.source, o.out, o.today, o.days)
+    r = build(o.source, o.out, o.today, o.days, cache_dir=o.cache_dir)
     print(f"Prices to {r['updated']}: {r['items']} items, {r['stores']} stores, {r['slips_dropped']} far-off prices left out")
     for cid, n in sorted(r["chains"].items(), key=lambda x: -x[1]):
         print(f"  {cid:16} {n} stores")

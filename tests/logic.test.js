@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { STATE, TEXT, pick, unitText } from '../site/text.js';
 import { ticks } from '../site/chart.js';
-import { closeness, judge, search, chainsFor, basketStores, bestPerChain, bestPair, rm, tidy } from '../site/logic.js';
+import { closeness, judge, search, chainsFor, basketStores, bestPerChain, bestPair, unitPrice, encodeShare, decodeShare, mapsUrl, rm, tidy } from '../site/logic.js';
 
 const stores = [['aeon', 'P'], ['aeon', 'H'], ['billion', 'P'], ['econsave', 'H']].map(([chain, district], id) => ({ id, chain, district }));
 const data = { stores, prices: {
@@ -85,11 +85,43 @@ test('a store missing an item never beats one that has everything', () => {
   assert.deepEqual(r.map(x => [x.found, x.total]), [[2, 5500], [2, 5500], [2, 5800], [1, 1800]]);
   assert.equal(bestPerChain(r).filter(x => x.store.chain === 'aeon').length, 1);
 });
-test('two stops take the cheaper price for each item', () => {
+test('two stops take the cheaper price for each item and prefer same district on ties', () => {
   const p = bestPair(basketStores(data, [{ id: 1, qty: 1 }, { id: 2, qty: 1 }, { id: 3, qty: 1 }], all));
   assert.equal(p.found, 3);
   assert.equal(p.total, 850 + 3500 + 420);
   assert.deepEqual([p.a.store.chain, p.b.store.chain].sort(), ['billion', 'econsave']);
+  assert.equal(p.splitA.reduce((t, x) => t + x.sen, 0) + p.splitB.reduce((t, x) => t + x.sen, 0), p.total);
+  const tied = [
+    { store: { id: 1, chain: 'a', district: 'Petaling' }, line: [100, 300], total: 400, found: 2 },
+    { store: { id: 2, chain: 'b', district: 'Klang' }, line: [300, 100], total: 400, found: 2 },
+    { store: { id: 3, chain: 'c', district: 'Petaling' }, line: [300, 100], total: 400, found: 2 }
+  ];
+  const near = bestPair(tied);
+  assert.equal(near.sameDistrict, true);
+  assert.deepEqual([near.a.store.id, near.b.store.id], [1, 3]);
+});
+test('unit prices normalize non-unit packs', () => {
+  assert.deepEqual(unitPrice(2950, '5kg'), { sen: 590, unit: 'kg' });
+  assert.deepEqual(unitPrice(1250, '500 g'), { sen: 2500, unit: 'kg' });
+  assert.deepEqual(unitPrice(520, '5 X 79g'), { sen: 1316, unit: 'kg' });
+  assert.deepEqual(unitPrice(450, '50 ml'), { sen: 900, unit: '100ml' });
+  assert.deepEqual(unitPrice(450, '1.5 liter'), { sen: 300, unit: 'L' });
+  assert.deepEqual(unitPrice(1200, '30 biji'), { sen: 40, unit: 'pc' });
+  assert.deepEqual(unitPrice(1199, '100 beg'), { sen: 12, unit: 'bag' });
+  assert.deepEqual(unitPrice(450, '+-450g'), { sen: 1000, unit: 'kg' });
+  assert.equal(unitPrice(890, '1kg'), null);
+  assert.equal(unitPrice(650, '1 liter'), null);
+  assert.equal(unitPrice(250, '1 biji'), null);
+  assert.equal(unitPrice(3500, 'S80, M60, L54, XL42'), null);
+});
+test('shareable basket URLs and maps links', () => {
+  const q = encodeShare({ state: 'klang-valley', district: 'Petaling', basket: [{ id: 1, qty: 2 }, { id: 118, qty: 1 }] });
+  assert.deepEqual(decodeShare(q), { state: 'klang-valley', district: 'Petaling', basket: [{ id: 1, qty: 2 }, { id: 118, qty: 1 }] });
+  assert.deepEqual(decodeShare('?b=1:2,1:3,bad:x,0:1'), { state: '', district: '', basket: [{ id: 1, qty: 5 }] });
+  assert.equal(decodeShare(''), null);
+  const u = mapsUrl('AEON Subang', 'Jalan SS16, Subang', 'Petaling', 'Selangor');
+  assert.ok(u.startsWith('https://www.google.com/maps/search/?api=1&query='));
+  assert.match(decodeURIComponent(u), /AEON Subang, Jalan SS16, Subang, Petaling, Selangor, Malaysia$/);
 });
 test('text', () => {
   assert.equal(rm(123456), 'RM1,234.56');
@@ -118,5 +150,7 @@ test('chart scale covers the prices', () => {
 });
 test('area names', () => {
   assert.deepEqual(['en', 'zh', 'ms'].map(l => pick(STATE, 'Klang Valley', l)), ['Klang Valley', '巴生谷', 'Lembah Klang']);
+  assert.deepEqual(['en', 'zh', 'ms'].map(l => pick(STATE, 'Greater Penang', l)), ['Greater Penang', '大槟城', 'Pulau Pinang Raya']);
+  assert.ok(TEXT.en.areaHint('greater-penang') && TEXT.zh.areaHint('greater-penang') && TEXT.ms.areaHint('greater-penang'));
   assert.equal(pick(STATE, 'Johor', 'ms'), null);
 });
