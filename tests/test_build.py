@@ -54,7 +54,8 @@ def test_chains_and_states(built):
     ("AEON BIG SUBANG JAYA", "aeon-big"), ("AEON TAMAN MALURI", "aeon"), ("LOTUS’S KAJANG", "lotuss"),
     ("PASARAYA ECONSAVE BALAKONG", "econsave"), ("JAYA GROCER EMPIRE", "jaya-grocer"), ("KEDAI JAYA", None),
     ("COLD STORAGE ( KLCC )", "cold-storage"), ("NUR COLD STORAGE", None), ("99SPEEDMART JLN PERNIAGAAN", "speedmart"),
-    ("TUNAS MANJA RAUB", "tmg"), ("SUPER BILLION MART", None)])
+    ("TUNAS MANJA RAUB", "tmg"), ("HEROMARKET PUCHONG", "hero"), ("HERO MARKET SHAH ALAM", "hero"),
+    ("SUPER BILLION MART", None)])
 def test_chain_names(name, want):
     chains = json.loads((ROOT / "etl/chains.json").read_text())
     assert build_data.match_chain(name, "Hypermarket", chains) == want
@@ -80,6 +81,37 @@ def test_history_ends_at_todays_lowest_price(built):
         assert len(low) == len(mid) == build_data.STRETCHES
         assert low[-1] == min(sen for _, sen, _ in now[item])
     assert past["2"][0][-3] == 2000 and past["2"][0][-2] is None
+
+
+def test_same_day_duplicate_picks_lowest_and_sparse_today_drops_past(tmp_path):
+    import duckdb
+    src = tmp_path / "http_local_dir"
+    fixture.write(src)
+    db = duckdb.connect()
+    # Same-day duplicate on store 10 item 3 (11.50 vs 13.00), plus 4 stores in earlier stretches of item 3
+    # and only 1 store in today's stretch if we inspect a single-store item 4.
+    extra = [("2026-12-03", 10, 3, 13.0), ("2026-12-03", 10, 3, 11.5)]
+    db.execute(f"CREATE TABLE x AS SELECT * FROM read_parquet('{src}/pricecatcher_2026-12.parquet')")
+    db.executemany("INSERT INTO x VALUES (?,?,?,?)", extra)
+    # Only 1 store (10) checked item 4 today instead of 4 stores checked in two earlier stretches.
+    db.execute("DELETE FROM x WHERE item_code = 4 AND premise_code = 12")
+    db.execute(f"COPY x TO '{src}/pricecatcher_2026-12.parquet'")
+    nov = [(d, p, 4, 4.0) for d in ("2026-11-01", "2026-11-15") for p in (10, 11, 12, 13)]
+    db.execute(f"CREATE TABLE y AS SELECT * FROM read_parquet('{src}/pricecatcher_2026-11.parquet')")
+    db.executemany("INSERT INTO y VALUES (?,?,?,?)", nov)
+    db.execute(f"COPY y TO '{src}/pricecatcher_2026-11.parquet'")
+
+    build_data.build(str(src), tmp_path / "out", dt.date(2026, 12, 4))
+    sel = json.loads((tmp_path / "out/state-selangor.json").read_text())
+    hist = json.loads((tmp_path / "out/history-selangor.json").read_text())
+    p3 = {sel["stores"][i][0]: sen for i, sen, _ in sel["prices"]["3"]}
+    assert p3[10] == 1150 and hist["3"][0][-1] == 1150
+    assert hist["4"][0][:-1] == [None] * (build_data.STRETCHES - 1) and hist["4"][0][-1] == 450
+
+
+def test_invalid_days_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        build_data.build(str(tmp_path), tmp_path / "out", dt.date(2026, 12, 4), days=0)
 
 
 def test_months_cross_the_year():

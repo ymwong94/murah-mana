@@ -1,6 +1,5 @@
 :root{color-scheme:light dark;--bg:light-dark(#fff,#171614);--ink:light-dark(#191713,#f6f2e8);--soft:light-dark(#625d52,#b9b2a2);
 --line:light-dark(#d9d4c7,#3b382f);--tag:#ffd60a;--on:#191713;--red:light-dark(#c8001e,#ff6b70);--card:light-dark(#fff,#211f1b);--sink:light-dark(#f4f1e8,#0f0e0c)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
@@ -32,7 +31,7 @@ button{font:700 16px Barlow,"PingFang SC","Microsoft YaHei","Noto Sans SC",syste
 #tags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:16px}
 .tag{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .tag>div{padding:14px 16px}
-.tag h3 button{all:unset;cursor:pointer;min-height:44px}.tag h3 button:hover{text-decoration:underline}.tag h3 button:focus-visible{outline:3px solid #0a5cff}
+.tag h3 button{all:unset;display:inline-block;cursor:pointer;min-height:44px}.tag h3 button:hover{text-decoration:underline}.tag h3 button:focus-visible{outline:3px solid #0a5cff}
 .unit{color:var(--soft)}
 .best{background:var(--tag);color:var(--on);display:flex;justify-content:space-between;align-items:end;gap:12px;margin-top:auto}
 .best strong{display:block;font-size:18px;line-height:1.2}.best small{font-size:14px}
@@ -41,7 +40,7 @@ button{font:700 16px Barlow,"PingFang SC","Microsoft YaHei","Noto Sans SC",syste
 .rest p{display:flex;justify-content:space-between;gap:12px;margin:0 0 2px}
 .rest .save{color:var(--red);font-weight:700;margin-top:8px}
 .tag .add{margin:0 16px 16px}
-dialog{width:min(680px,calc(100vw - 24px));max-height:88dvh;padding:0;border:0;border-radius:8px;background:var(--bg);color:var(--ink)}
+dialog{width:min(680px,calc(100vw - 24px));max-height:88dvh;overflow:auto;padding:0;border:0;border-radius:8px;background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:#000a}
 .dhead{position:sticky;top:0;z-index:1;background:var(--tag);color:var(--on);padding:18px 20px;display:flex;justify-content:space-between;gap:16px}
 .dhead p{margin:4px 0 0}.dhead button{flex:none;align-self:start;background:none;border:2px solid var(--on);padding:0 14px}
